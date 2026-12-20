@@ -1,5 +1,10 @@
 package com.sustemfox.bessmyslennayaigra
 
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import kotlin.math.*
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
@@ -80,10 +85,10 @@ val titles = listOf("Нажми меня", "Не трогай", "Почти го
 
 enum class RandomEvent { NONE, RUN_AWAY, COLOR_SHIFT, DOUBLE_POINTS, SHRINK, UPSIDE_DOWN }
 
-private val background = Color(0xFF11111B)
-private val surface = Color(0xFF1E1E2E)
-val ink = Color(0xFFF5E0DC)
-val muted = Color(0xFFA6ADC8)
+private val background = Color(0xFF090F13)
+private val surface = Color(0xFF132027)
+val ink = Color(0xFFECF6F3)
+val muted = Color(0xFFA1B7BE)
 
 @Composable private fun MeaninglessApp() {
     val context = LocalContext.current
@@ -98,9 +103,9 @@ val muted = Color(0xFFA6ADC8)
             else -> activity?.finish()
         }
     }
-    MaterialTheme(colorScheme = darkColorScheme(background = background, surface = surface)) {
+    MaterialTheme(colorScheme = darkColorScheme(primary = mint, onPrimary = background, background = background, surface = surface)) {
         Surface(Modifier.fillMaxSize(), color = background) {
-            AnimatedContent(targetState = page, transitionSpec = { fadeIn(tween(280)) togetherWith fadeOut(tween(180)) }, label = "page") { current ->
+            AnimatedContent(modifier = Modifier.safeDrawingPadding(), targetState = page, transitionSpec = { fadeIn(tween(280)) togetherWith fadeOut(tween(180)) }, label = "page") { current ->
                 when (current) {
                     "game" -> GameScreen(prefs, soundEnabled, vibrationEnabled, onBack = { page = "menu" })
                     "settings" -> SettingsScreen(prefs, soundEnabled, vibrationEnabled, { soundEnabled = it; prefs.edit().putBoolean("sound_enabled", it).apply() }, { vibrationEnabled = it; prefs.edit().putBoolean("vibration_enabled", it).apply() }, { page = "menu" })
@@ -116,25 +121,81 @@ val muted = Color(0xFFA6ADC8)
 @Composable private fun MenuScreen(onPlay: () -> Unit, onSettings: () -> Unit, onStats: () -> Unit, onDiary: () -> Unit, onExit: () -> Unit) {
     val pulse by rememberInfiniteTransition(label = "logo").animateFloat(initialValue = 0.96f, targetValue = 1.04f, animationSpec = androidx.compose.animation.core.infiniteRepeatable(tween(1200, easing = FastOutSlowInEasing), androidx.compose.animation.core.RepeatMode.Reverse), label = "pulse")
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-        Surface(Modifier.size(128.dp).scale(pulse), CircleShape, color = Color(0xFFF97316), shadowElevation = 12.dp) { Box(contentAlignment = Alignment.Center) { Text("⚡", fontSize = 68.sp, fontWeight = FontWeight.Black, color = Color(0xFFFEF3C7)) } }
-        Spacer(Modifier.height(28.dp))
-        DotText("БЕССМЫСЛЕННАЯ\nИГРА", modifier = Modifier.padding(horizontal = 4.dp), color = ink)
-        Text("Никакой цели. Никаких причин остановиться.", color = muted, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 12.dp, bottom = 40.dp))
-        MenuButton("Играть", Color(0xFF00A884), onPlay)
-        Spacer(Modifier.height(12.dp))
-        MenuButton("Статистика", Color(0xFF8B5CF6), onStats)
-        Spacer(Modifier.height(12.dp))
-        MenuButton("Дневник", Color(0xFF0EA5E9), onDiary)
-        Spacer(Modifier.height(12.dp))
-        MenuButton("Настройки", Color(0xFF2563EB), onSettings)
-        Spacer(Modifier.height(12.dp))
-        MenuButton("Выход", Color(0xFFD14343), onExit)
-        Spacer(Modifier.height(28.dp)); Text("v${BuildConfig.VERSION_NAME} • сделано без особой причины", color = Color(0xFF6C7086), fontSize = 12.sp)
+        Canvas(Modifier.size(88.dp).scale(pulse)) {
+            val step = size.width / 13f
+            for (y in -6..6) for (x in -6..6) {
+                val r = x*x + y*y
+                if (r <= 40) {
+                    val bolt = when (y) {
+                        in -4..-1 -> x in (-y/2-1)..(-y/2)
+                        0 -> x in -2..2
+                        in 1..4 -> x in (-y/2)..(-y/2+1)
+                        else -> false
+                    }
+                    drawCircle(if (bolt) amber else mint.copy(alpha = if (r >= 30) .68f else .13f), step*.39f, center + Offset(x*step,y*step))
+                }
+            }
+        }
+        Spacer(Modifier.height(24.dp))
+        DotText("БЕССМЫСЛЕННАЯ", Modifier.widthIn(max = 410.dp))
+        Spacer(Modifier.height(10.dp))
+        DotText("ИГРА", Modifier.height(42.dp), mint)
+        Text("Никакой цели. Никаких причин остановиться.", color = muted, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 16.dp, bottom = 32.dp))
+        Column(Modifier.widthIn(max = 380.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            MenuButton("Играть", onPlay, true)
+            MenuButton("Статистика", onStats)
+            MenuButton("Дневник", onDiary)
+            MenuButton("Настройки", onSettings)
+            TextButton(onClick = onExit, modifier = Modifier.fillMaxWidth()) { DotText("Выход", Modifier.height(14.dp), muted) }
+        }
+        Text("v${BuildConfig.VERSION_NAME}  •  сделано без особой причины", color = muted, fontSize = 12.sp)
     }
 }
 
-@Composable private fun MenuButton(text: String, color: Color, action: () -> Unit) {
-    Button(onClick = action, modifier = Modifier.fillMaxWidth().height(58.dp), shape = RoundedCornerShape(18.dp), colors = ButtonDefaults.buttonColors(containerColor = color, contentColor = Color.White)) { DotText(text, modifier = Modifier.heightIn(max = 26.dp), color = Color.White) }
+val mint = Color(0xFF64F5CB)
+val amber = Color(0xFFFFB85B)
+
+@Composable private fun MenuButton(text: String, action: () -> Unit, primary: Boolean = false) {
+    val tint = if (primary) background else mint
+    Surface(onClick = action, modifier = Modifier.fillMaxWidth().height(if (primary) 64.dp else 54.dp),
+        shape = RoundedCornerShape(16.dp), color = if (primary) mint else surface,
+        border = BorderStroke(1.dp, mint.copy(alpha = .16f))) {
+        Box(Modifier.padding(horizontal = 20.dp), contentAlignment = Alignment.Center) {
+            Canvas(Modifier.align(Alignment.CenterStart).size(16.dp)) {
+                val d = size.width / 5
+                for (y in 0..4) for (x in 0..4) {
+                    if (if (primary) x <= 4 - 2*abs(y-2) else x%2 == 0 && y%2 == 0)
+                        drawCircle(tint, d*.4f, Offset((x+.5f)*d,(y+.5f)*d))
+                }
+            }
+            DotText(text, Modifier.fillMaxWidth(.8f).height(if (primary) 22.dp else 17.dp), if (primary) background else ink)
+        }
+    }
+}
+
+@Composable fun Dial(score: Int, tint: Color, label: String) {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.fillMaxSize()) {
+            val r = size.minDimension / 2
+            drawCircle(Brush.radialGradient(listOf(tint.copy(alpha=.21f), surface), radius=r), r)
+            repeat(100) { i ->
+                val angle = 2 * PI * i / 100
+                val unit = Offset(sin(angle).toFloat(), -cos(angle).toFloat())
+                drawCircle(tint.copy(alpha=.6f), r*.012f, center + unit*(r*.81f))
+                if (i % 4 == 0) {
+                    val lit = i/4 < score % 25
+                    val pos = center + unit*(r*.935f)
+                    if (lit) drawCircle(mint.copy(alpha=.14f), r*.058f, pos)
+                    drawCircle(if (lit) mint else Color(0xFF385057), r*.031f, pos)
+                }
+            }
+        }
+        val words = label.split(' ')
+        val lines = if (label.length <= 8) label else (1 until words.size)
+            .map { words.take(it).joinToString(" ") + "\n" + words.drop(it).joinToString(" ") }
+            .minByOrNull { it.lines().maxOf { part -> part.length } } ?: label
+        DotText(lines, Modifier.fillMaxWidth(.69f).heightIn(max = 72.dp), tint)
+    }
 }
 
 @Composable private fun SettingsScreen(prefs: SharedPreferences, sound: Boolean, vibration: Boolean, onSound: (Boolean) -> Unit, onVibration: (Boolean) -> Unit, onBack: () -> Unit) {
@@ -142,7 +203,7 @@ val muted = Color(0xFFA6ADC8)
     val clipboardManager = LocalClipboardManager.current
     val bestScore = prefs.getInt("best_score", 0)
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp)) {
-        Text("НАСТРОЙКИ", color = ink, fontSize = 27.sp, fontWeight = FontWeight.Black)
+        DotText("НАСТРОЙКИ", Modifier.heightIn(max = 28.dp), mint)
         Spacer(Modifier.height(22.dp))
         SettingToggle("Звук клика", "Аркадный звук при нажатии", sound, onSound)
         Spacer(Modifier.height(12.dp))
@@ -151,8 +212,8 @@ val muted = Color(0xFFA6ADC8)
         Surface(shape = RoundedCornerShape(18.dp), color = surface) {
             Column(Modifier.fillMaxWidth().padding(18.dp)) {
                 Text("Рекорд", color = muted, fontSize = 14.sp)
-                Text("$bestScore", color = ink, fontSize = 32.sp, fontWeight = FontWeight.Black)
-                Text("единиц бессмысленности. Хотя он бессмысленный, как и всё здесь.", color = Color(0xFF6C7086), fontSize = 12.sp)
+                DotText("$bestScore", Modifier.padding(vertical = 8.dp).heightIn(max = 32.dp), amber)
+                Text("единиц бессмысленности. Хотя он бессмысленный, как и всё здесь.", color = muted, fontSize = 12.sp)
             }
         }
         Spacer(Modifier.height(22.dp))
@@ -171,7 +232,7 @@ val muted = Color(0xFFA6ADC8)
             }) { Text("📋 Копировать") }
         }
         Spacer(Modifier.height(22.dp))
-        OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth().height(54.dp)) { Text("Назад") }
+        OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth().height(54.dp)) { DotText("Назад", Modifier.height(16.dp), mint) }
     }
 }
 
@@ -188,8 +249,8 @@ val muted = Color(0xFFA6ADC8)
     val bestScore = prefs.getInt("best_score", 0)
     val thresholdReached = prefs.getInt("threshold_reached", 0)
     val eggsFound = prefs.getStringSet("eggs_found", emptySet())?.size ?: 0
-    Column(Modifier.fillMaxSize().padding(24.dp)) {
-        Text("СТАТИСТИКА", color = ink, fontSize = 27.sp, fontWeight = FontWeight.Black)
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp)) {
+        DotText("СТАТИСТИКА", Modifier.heightIn(max = 28.dp), mint)
         Spacer(Modifier.height(22.dp))
         StatCard("Всего кликов", "$totalClicks", "единиц бессмысленности потрачено")
         Spacer(Modifier.height(12.dp))
@@ -202,8 +263,8 @@ val muted = Color(0xFFA6ADC8)
         StatCard("Достигнут порог", "$thresholdReached", "уровень абсурда")
         Spacer(Modifier.height(12.dp))
         StatCard("Найдено пасхалок", "$eggsFound", "тоже без смысла")
-        Spacer(Modifier.weight(1f))
-        OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth().height(54.dp)) { Text("Назад") }
+        Spacer(Modifier.height(18.dp))
+        OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth().height(54.dp)) { DotText("Назад", Modifier.height(16.dp), mint) }
     }
 }
 
@@ -211,8 +272,8 @@ val muted = Color(0xFFA6ADC8)
     Surface(shape = RoundedCornerShape(18.dp), color = surface) {
         Column(Modifier.fillMaxWidth().padding(18.dp)) {
             Text(title, color = muted, fontSize = 14.sp)
-            Text(value, color = ink, fontSize = 32.sp, fontWeight = FontWeight.Black)
-            Text(subtitle, color = Color(0xFF6C7086), fontSize = 12.sp)
+            DotText(value, Modifier.padding(vertical = 8.dp).heightIn(max = 28.dp), mint)
+            Text(subtitle, color = muted, fontSize = 12.sp)
         }
     }
 }
@@ -221,13 +282,13 @@ val muted = Color(0xFFA6ADC8)
     var entries by remember { mutableStateOf(readDiary(prefs)) }
     Column(Modifier.fillMaxSize().padding(24.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("ДНЕВНИК БЕССМЫСЛИЦЫ", color = ink, fontSize = 25.sp, fontWeight = FontWeight.Black)
-            Spacer(Modifier.weight(1f))
+            DotText("Дневник", Modifier.weight(1f).height(24.dp), mint)
+            Spacer(Modifier.width(10.dp))
             if (entries.isNotEmpty()) {
                 TextButton(onClick = {
                     entries = emptyList()
                     writeDiary(prefs, emptyList())
-                }) { Text("Очистить", color = Color(0xFFD14343)) }
+                }) { Text("Очистить", color = Color(0xFFFF918A)) }
             }
         }
         Spacer(Modifier.height(18.dp))
@@ -242,7 +303,7 @@ val muted = Color(0xFFA6ADC8)
                         Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text(entry.phrase, color = ink)
-                                Text("ранг: ${entry.rank}", color = Color(0xFFF59E0B), fontSize = 12.sp)
+                                Text("ранг: ${entry.rank}", color = amber, fontSize = 12.sp)
                             }
                             Text("${entry.score}", color = muted, fontWeight = FontWeight.Bold)
                         }
@@ -251,6 +312,6 @@ val muted = Color(0xFFA6ADC8)
             }
         }
         Spacer(Modifier.height(18.dp))
-        OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth().height(54.dp)) { Text("Назад") }
+        OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth().height(54.dp)) { DotText("Назад", Modifier.height(16.dp), mint) }
     }
 }

@@ -1,5 +1,8 @@
 package com.sustemfox.bessmyslennayaigra
 
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.unit.constrainWidth
+import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -87,7 +90,7 @@ private val GLYPHS: Map<Char, String> = mapOf(
     'Ч' to "10001 10001 10001 01111 00001 00001 00001",
     'Ш' to "10101 10101 10101 10101 10101 10101 11111",
     'Щ' to "10101 10101 10101 10101 10101 11111 00001",
-    'Ъ' to "10000 10000 11110 10001 10001 10001 11110",
+    'Ъ' to "11000 01000 01110 01001 01001 01001 01110",
     'Ы' to "10001 10001 10001 11101 10011 10001 11101",
     'Ь' to "10000 10000 11110 10001 10001 10001 11110",
     'Э' to "11110 00001 00001 01111 00001 00001 11110",
@@ -133,17 +136,18 @@ fun DotText(
     val ratio = cols.toFloat() / rows.toFloat()
 
     Layout(
-        modifier = modifier,
+        modifier = modifier.semantics { contentDescription = text },
         content = {
             Canvas(Modifier.fillMaxSize()) {
                 val pitch = minOf(size.width / cols, size.height / rows)
                 val radius = pitch * dotScale
-                val ox = (size.width - cols * pitch) / 2f
+
                 val oy = (size.height - rows * pitch) / 2f
                 lines.forEachIndexed { lineIndex, line ->
+                    val ox = (size.width - (line.length * 6 - 1) * pitch) / 2f
                     val top = lineIndex * (GH + LINE_GAP)
                     line.forEachIndexed charLoop@{ charIndex, ch ->
-                        val glyph = bitsOf(ch) ?: return@charLoop
+                        val glyph = bitsOf(ch) ?: bitsOf('?') ?: return@charLoop
                         val left = charIndex * (GW + CHAR_GAP)
                         for (row in 0 until GH) {
                             for (col in 0 until GW) {
@@ -169,6 +173,8 @@ fun DotText(
                 height = maxH.coerceAtLeast(1)
                 width = (height * ratio).roundToInt().coerceAtLeast(1)
             }
+            width = constraints.constrainWidth(width)
+            height = constraints.constrainHeight(height)
             val placeable = measurables.first().measure(Constraints.fixed(width, height))
             layout(width, height) { placeable.place(0, 0) }
         }

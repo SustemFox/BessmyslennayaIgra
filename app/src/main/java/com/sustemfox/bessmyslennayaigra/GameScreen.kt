@@ -9,6 +9,8 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateOffsetAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -39,7 +41,7 @@ import kotlin.random.Random
     var title by rememberSaveable { mutableStateOf("Нажми меня") }
     var pressed by remember { mutableStateOf(false) }
     var buttonOffset by remember { mutableStateOf(Offset.Zero) }
-    var buttonColor by remember { mutableStateOf(Color(0xFFFF6B6B)) }
+    var buttonColor by remember { mutableStateOf(amber) }
     var currentEvent by remember { mutableStateOf(RandomEvent.NONE) }
     var eventMessage by remember { mutableStateOf("") }
     var showThreshold by remember { mutableStateOf<String?>(null) }
@@ -101,12 +103,19 @@ import kotlin.random.Random
 
     LaunchedEffect(pressed) { if (pressed) { delay(140); pressed = false } }
 
+    LaunchedEffect(eventMessage) {
+        if (eventMessage.isNotEmpty() && currentEvent == RandomEvent.NONE) {
+            delay(2500)
+            if (currentEvent == RandomEvent.NONE) { eventMessage = ""; buttonColor = amber }
+        }
+    }
+
     LaunchedEffect(currentEvent) {
         if (currentEvent != RandomEvent.NONE) {
             delay(2500)
             currentEvent = RandomEvent.NONE
             buttonOffset = Offset.Zero
-            buttonColor = listOf(Color(0xFFFF6B6B), Color(0xFF6C63FF), Color(0xFF00BFA6), Color(0xFFFFB703))[score % 4]
+            buttonColor = amber
             eventMessage = ""
         }
     }
@@ -148,160 +157,156 @@ import kotlin.random.Random
         }
     }
 
-    Column(Modifier.fillMaxSize().padding(24.dp).graphicsLayer { rotationZ = flipDegrees }, horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 12.dp).graphicsLayer { rotationZ = flipDegrees }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = {
                 prefs.edit().putInt("score", score).putLong("time_played_ms", prefs.getLong("time_played_ms", 0) + (System.currentTimeMillis() - sessionStart)).apply()
                 sessionStart = System.currentTimeMillis()
                 onBack()
-            }) { Text("← Меню") }
+            }) { DotText("Меню", Modifier.height(14.dp), mint) }
             Spacer(Modifier.weight(1f))
             Text("Уровень ${score / 25 + 1}", color = muted)
         }
         DotText("ПРИЧИНА НЕ НАЙДЕНА", modifier = Modifier.fillMaxWidth(0.78f), color = ink)
-        Spacer(Modifier.weight(1f))
+        Spacer(Modifier.height(20.dp))
 
-        if (showThreshold != null) {
-            Surface(color = Color(0xFF8B5CF6), shape = RoundedCornerShape(12.dp), modifier = Modifier.padding(bottom = 16.dp)) {
-                Text(showThreshold!!, color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.padding(12.dp), textAlign = TextAlign.Center)
-            }
-        }
-
-        if (eggMessage != null) {
-            Surface(color = Color(0xFFEAB308), shape = RoundedCornerShape(12.dp), modifier = Modifier.padding(bottom = 16.dp)) {
-                Text(eggMessage!!, color = Color(0xFF11111B), fontWeight = FontWeight.Bold, modifier = Modifier.padding(12.dp), textAlign = TextAlign.Center)
-            }
-        }
-
-        if (eventMessage.isNotEmpty()) {
-            Surface(color = Color(0xFFF97316), shape = RoundedCornerShape(12.dp), modifier = Modifier.padding(bottom = 16.dp)) {
-                Text(eventMessage, color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.padding(12.dp), textAlign = TextAlign.Center)
-            }
-        }
-
-        DotText("$score", modifier = Modifier.fillMaxWidth(0.85f).heightIn(max = 150.dp), color = ink)
-        DotText("единиц бессмысленности", modifier = Modifier.fillMaxWidth(0.9f).heightIn(max = 14.dp), color = muted)
-        Spacer(Modifier.height(28.dp))
-
+        DotText("$score", Modifier.fillMaxWidth(.85f).height(84.dp), mint)
+        Spacer(Modifier.height(14.dp))
+        DotText("единиц бессмысленности", Modifier.fillMaxWidth(.92f).height(14.dp), muted)
+        Spacer(Modifier.height(26.dp))
         val clickScale = if (currentEvent == RandomEvent.SHRINK) 0.7f else 1f
-        Surface(color = buttonColor, shape = CircleShape, shadowElevation = 12.dp, modifier = Modifier.size(220.dp).scale(scale * clickScale).offset(offset.x.dp, offset.y.dp).clip(CircleShape).clickable {
-            pressed = true
-            clickTick++
-            if (vibrationEnabled) view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-            if (soundEnabled) {
-                if (soundReady && clickSound != 0) soundPool.play(clickSound, 0.9f, 0.9f, 1, 0, 1f) else pendingClick = true
-            }
+        BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            val diameter = minOf(240.dp, maxWidth * .82f)
+            val travel = (maxWidth - diameter) / 2
+            Box(Modifier.size(diameter).offset(travel * (offset.x / 150f), (offset.y / 6).dp)
+                .scale(scale * clickScale).clip(CircleShape).clickable {
+                pressed = true
+                clickTick++
+                if (vibrationEnabled) view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                if (soundEnabled) {
+                    if (soundReady && clickSound != 0) soundPool.play(clickSound, 0.9f, 0.9f, 1, 0, 1f) else pendingClick = true
+                }
 
-            var gained = 1
-            var diaryFromEvent = false
+                var gained = 1
+                var diaryFromEvent = false
 
-            val now = System.currentTimeMillis()
-            clickTimestamps = (clickTimestamps.filter { now - it < 2000 } + now).takeLast(20)
-            val streak = clickTimestamps.size
+                val now = System.currentTimeMillis()
+                clickTimestamps = (clickTimestamps.filter { now - it < 2000 } + now).takeLast(20)
+                val streak = clickTimestamps.size
 
-            if (streak >= 10 && !easterEggTriggered) {
-                easterEggTriggered = true
-                prefs.edit().putBoolean("easter_egg_found", true).apply()
-                eventMessage = "🥚 ПАСХАЛКА! Ты слишком быстр. +50 очков!"
-                gained += 50
-                buttonColor = Color(0xFFEAB308)
-            }
+                if (streak >= 10 && !easterEggTriggered) {
+                    easterEggTriggered = true
+                    prefs.edit().putBoolean("easter_egg_found", true).apply()
+                    eventMessage = "🥚 ПАСХАЛКА! Ты слишком быстр. +50 очков!"
+                    gained += 50
+                    buttonColor = Color(0xFFEAB308)
+                }
 
-            if (Random.nextInt(100) < 4 && currentEvent == RandomEvent.NONE) {
-                when (Random.nextInt(5)) {
-                    0 -> {
-                        currentEvent = RandomEvent.RUN_AWAY
-                        buttonOffset = Offset(Random.nextInt(-150, 151).toFloat(), Random.nextInt(-130, 131).toFloat())
-                        eventMessage = "🏃 Кнопка убежала!"
-                    }
-                    1 -> {
-                        currentEvent = RandomEvent.COLOR_SHIFT
-                        buttonColor = listOf(Color(0xFFEC4899), Color(0xFF06B6D4), Color(0xFF84CC16), Color(0xFFF59E0B)).random()
-                        eventMessage = "🎨 Кнопка сменила цвет!"
-                    }
-                    2 -> {
-                        currentEvent = RandomEvent.DOUBLE_POINTS
-                        gained += 2
-                        eventMessage = "✨ Двойные очки! +2"
-                    }
-                    3 -> {
-                        currentEvent = RandomEvent.SHRINK
-                        eventMessage = "🔍 Кнопка уменьшилась!"
-                    }
-                    4 -> {
-                        currentEvent = RandomEvent.UPSIDE_DOWN
-                        phrase = "🙃 Держись. Всё наоборот."
-                        lastPhrase = phrase
-                        currentRank = "Перевёрнутая"
-                        eventMessage = "🙃 Мир перевернулся!"
-                        diaryFromEvent = true
+                if (Random.nextInt(100) < 4 && currentEvent == RandomEvent.NONE) {
+                    when (Random.nextInt(5)) {
+                        0 -> {
+                            currentEvent = RandomEvent.RUN_AWAY
+                            buttonOffset = Offset(Random.nextInt(-150, 151).toFloat(), Random.nextInt(-130, 131).toFloat())
+                            eventMessage = "🏃 Кнопка убежала!"
+                        }
+                        1 -> {
+                            currentEvent = RandomEvent.COLOR_SHIFT
+                            buttonColor = listOf(Color(0xFFEC4899), Color(0xFF06B6D4), Color(0xFF84CC16), Color(0xFFF59E0B)).random()
+                            eventMessage = "🎨 Кнопка сменила цвет!"
+                        }
+                        2 -> {
+                            currentEvent = RandomEvent.DOUBLE_POINTS
+                            gained += 2
+                            eventMessage = "✨ Двойные очки! +2"
+                        }
+                        3 -> {
+                            currentEvent = RandomEvent.SHRINK
+                            eventMessage = "🔍 Кнопка уменьшилась!"
+                        }
+                        4 -> {
+                            currentEvent = RandomEvent.UPSIDE_DOWN
+                            phrase = "🙃 Держись. Всё наоборот."
+                            lastPhrase = phrase
+                            currentRank = "Перевёрнутая"
+                            eventMessage = "🙃 Мир перевернулся!"
+                            diaryFromEvent = true
+                        }
                     }
                 }
-            }
 
-            val previousScore = score
-            score += gained
-            prefs.edit().putInt("total_clicks", prefs.getInt("total_clicks", 0) + 1).apply()
+                val previousScore = score
+                score += gained
+                prefs.edit().putInt("total_clicks", prefs.getInt("total_clicks", 0) + 1).apply()
 
-            if (score > record) {
-                record = score
-                prefs.edit().putInt("best_score", record).apply()
-            }
+                if (score > record) {
+                    record = score
+                    prefs.edit().putInt("best_score", record).apply()
+                }
 
-            thresholdMessages.keys.sorted().firstOrNull { previousScore < it && score >= it }?.let { threshold ->
-                showThreshold = thresholdMessages[threshold]
-                prefs.edit().putInt("threshold_reached", maxOf(prefs.getInt("threshold_reached", 0), threshold)).apply()
-            }
+                thresholdMessages.keys.sorted().firstOrNull { previousScore < it && score >= it }?.let { threshold ->
+                    showThreshold = thresholdMessages[threshold]
+                    prefs.edit().putInt("threshold_reached", maxOf(prefs.getInt("threshold_reached", 0), threshold)).apply()
+                }
 
-            if (diaryFromEvent) {
-                val entry = DiaryEntry(score, phrase, currentRank)
-                diary = (diary + entry).takeLast(100)
-                writeDiary(prefs, diary)
-            }
-
-            crossedScoreEgg(previousScore, score, eggsFound)?.let { egg ->
-                eggMessage = egg.text
-                eggsFound = eggsFound + egg.id
-                prefs.edit().putStringSet("eggs_found", eggsFound).apply()
-                val entry = DiaryEntry(score, egg.text, "Пасхалка")
-                diary = (diary + entry).takeLast(100)
-                writeDiary(prefs, diary)
-            }
-
-            if (EGG_NIGHT_ID !in eggsFound && isNight(now)) {
-                eggMessage = EGG_NIGHT_TEXT
-                eggsFound = eggsFound + EGG_NIGHT_ID
-                prefs.edit().putStringSet("eggs_found", eggsFound).apply()
-                val entry = DiaryEntry(score, EGG_NIGHT_TEXT, "Пасхалка")
-                diary = (diary + entry).takeLast(100)
-                writeDiary(prefs, diary)
-            }
-
-            if (currentEvent == RandomEvent.NONE) {
-                val showPhrase = streak >= 8 || Random.nextInt(100) < 25
-                if (showPhrase) {
-                    val (newPhrase, newRank) = rollPhrase(score, streak, lastPhrase)
-                    phrase = newPhrase
-                    lastPhrase = phrase
-                    currentRank = newRank
-                    title = titles.random()
+                if (diaryFromEvent) {
                     val entry = DiaryEntry(score, phrase, currentRank)
                     diary = (diary + entry).takeLast(100)
                     writeDiary(prefs, diary)
-                } else {
-                    phrase = ""
-                    currentRank = ""
                 }
-            }
-        }) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                DotText(title, modifier = Modifier.fillMaxWidth(if (currentEvent == RandomEvent.SHRINK) 0.5f else 0.78f).heightIn(max = if (currentEvent == RandomEvent.SHRINK) 16.dp else 30.dp), color = Color.White)
+
+                crossedScoreEgg(previousScore, score, eggsFound)?.let { egg ->
+                    eggMessage = egg.text
+                    eggsFound = eggsFound + egg.id
+                    prefs.edit().putStringSet("eggs_found", eggsFound).apply()
+                    val entry = DiaryEntry(score, egg.text, "Пасхалка")
+                    diary = (diary + entry).takeLast(100)
+                    writeDiary(prefs, diary)
+                }
+
+                if (EGG_NIGHT_ID !in eggsFound && isNight(now)) {
+                    eggMessage = EGG_NIGHT_TEXT
+                    eggsFound = eggsFound + EGG_NIGHT_ID
+                    prefs.edit().putStringSet("eggs_found", eggsFound).apply()
+                    val entry = DiaryEntry(score, EGG_NIGHT_TEXT, "Пасхалка")
+                    diary = (diary + entry).takeLast(100)
+                    writeDiary(prefs, diary)
+                }
+
+                if (currentEvent == RandomEvent.NONE) {
+                    val showPhrase = streak >= 8 || Random.nextInt(100) < 25
+                    if (showPhrase) {
+                        val (newPhrase, newRank) = rollPhrase(score, streak, lastPhrase)
+                        phrase = newPhrase
+                        lastPhrase = phrase
+                        currentRank = newRank
+                        title = titles.random()
+                        val entry = DiaryEntry(score, phrase, currentRank)
+                        diary = (diary + entry).takeLast(100)
+                        writeDiary(prefs, diary)
+                    } else {
+                        phrase = ""
+                        currentRank = ""
+                    }
+                }
+            }) {
+                Dial(score, buttonColor, title)
             }
         }
-        Spacer(Modifier.height(30.dp))
-        Surface(color = Color(0xFF313244), shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth().heightIn(min = 76.dp)) { Box(Modifier.padding(16.dp), contentAlignment = Alignment.Center) { Text(if (phrase.isEmpty()) "…" else phrase, color = if (phrase.isEmpty()) Color(0xFF6C7086) else Color(0xFFCDD6F4), textAlign = TextAlign.Center) } }
-        if (currentRank.isNotEmpty()) { Text("ранг: $currentRank", color = Color(0xFFF59E0B), fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp)) }
-        Spacer(Modifier.weight(1f))
-        Text("Рекорд: $record. Никому не рассказывай.", color = Color(0xFF6C7086), fontSize = 12.sp)
+        Spacer(Modifier.height(26.dp))
+        Surface(color = Color(0xFF132027), shape = RoundedCornerShape(18.dp),
+            modifier = Modifier.widthIn(max = 460.dp).fillMaxWidth().heightIn(min = 96.dp)) {
+            Column(Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center) {
+                val messages = listOfNotNull(eggMessage, showThreshold, eventMessage.takeIf { it.isNotBlank() })
+                if (messages.isNotEmpty()) {
+                    Text(messages.joinToString("\n"), color = amber, textAlign = TextAlign.Center)
+                } else {
+                    Text(phrase.ifBlank { "…" }, color = ink, textAlign = TextAlign.Center)
+                    if (currentRank.isNotEmpty()) Text(currentRank, color = amber, fontSize = 12.sp)
+                }
+            }
+        }
+        Spacer(Modifier.height(20.dp))
+        Text("Рекорд: $record. Никому не рассказывай.", color = muted, fontSize = 12.sp)
     }
 }
