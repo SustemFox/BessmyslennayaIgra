@@ -6,6 +6,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.border
 import kotlin.math.*
 import android.media.AudioAttributes
 import android.media.SoundPool
@@ -88,7 +89,7 @@ private val protests = listOf(
     val combo = chain.size
     val meter = remember { Animatable(0f) }
     val stage = phaseIndex(score)
-    val shape = RoundedCornerShape(listOf(50,44,34,24,16,36,12,50,8,42)[stage])
+    val shape = remember(stage) { RoundedCornerShape(listOf(50,44,34,24,16,36,12,50,8,42)[stage]) }
     var reply by remember { mutableStateOf("") }
     var speechId by remember { mutableIntStateOf(0) }
     var faultId by remember { mutableIntStateOf(0) }
@@ -271,12 +272,6 @@ private val protests = listOf(
             Canvas(Modifier.matchParentSize()) {
                 val p = wave()
                 val r = size.height / 2f
-                if (combo > 0) {
-                    val radius = r + 5.dp.toPx()
-                    drawArc(accent,-90f,360f*meter.value,false,
-                        topLeft=center-Offset(radius,radius), size=androidx.compose.ui.geometry.Size(radius*2,radius*2),
-                        style=androidx.compose.ui.graphics.drawscope.Stroke(width=3.dp.toPx()))
-                }
                 repeat(96) { i ->
                     val angle = i * PI / 48
                     val petal = (.5 + .5 * sin(phase.lobes * angle + p * (1+stage%4))).toFloat()
@@ -288,7 +283,7 @@ private val protests = listOf(
             Box(Modifier.size(diameter).offset(travel * (offset.x / 150f), (offset.y / 6).dp)
                 .graphicsLayer {
                     rotationZ = if (multiplier(combo) >= 3) sin(impact.value * 22f) * wave() * 5f else 0f
-                }.scale(scale * clickScale).clip(shape).clickable(enabled = active) {
+                }.scale(scale * clickScale).border(1.dp,accent.copy(alpha=.28f),shape).clip(shape).clickable(enabled = active) {
                 pressed = true
                 clickTick++
                 if (vibrationEnabled) view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
@@ -380,7 +375,7 @@ private val protests = listOf(
                 }
 
                 if (EGG_NIGHT_ID !in eggsFound && isNight(now)) {
-                    eggMessage = EGG_NIGHT_TEXT
+                    eggMessage = listOfNotNull(eggMessage, EGG_NIGHT_TEXT).joinToString("\n")
                     eggsFound = eggsFound + EGG_NIGHT_ID
                     val entry = DiaryEntry(score, EGG_NIGHT_TEXT, "Пасхалка")
                     progress.add(entry)
@@ -407,6 +402,12 @@ private val protests = listOf(
                     else -> title
                 }
                 Dial(score, tint, face, accent, combo) { wave() }
+                if (combo > 0) Canvas(Modifier.matchParentSize()) {
+                    val inset = 4.dp.toPx()
+                    drawArc(accent,-90f,360f*meter.value,false,
+                        topLeft=Offset(inset,inset), size=androidx.compose.ui.geometry.Size(size.width-2*inset,size.height-2*inset),
+                        style=androidx.compose.ui.graphics.drawscope.Stroke(width=2.dp.toPx()))
+                }
             }
         }
         Surface(color = Color(0xFF132027), shape = RoundedCornerShape(18.dp),

@@ -158,7 +158,7 @@ val amber = Color(0xFFFFB85B)
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
             val r = size.minDimension / 2
-            drawCircle(Brush.radialGradient(listOf(tint.copy(alpha=.21f), surface), radius=r), r)
+            drawRect(Brush.radialGradient(listOf(tint.copy(alpha=.21f), surface), radius=r))
             val wave = pulse()
             val stage = phaseIndex(score)
             repeat(100) { i ->
@@ -231,7 +231,7 @@ val amber = Color(0xFFFFB85B)
             }) { Text("📤 Поделиться") }
             TextButton(onClick = {
                 val played = prefs.getLong("time_played_ms", 0).coerceAtLeast(0L)
-                val statsText = "📊 Моя статистика в Бессмысленной Игре:\n• Всего кликов: ${prefs.getInt("total_clicks", 0)}\n• Лучший счёт: $bestScore\n• Время в игре: ${played / 60000} мин ${played / 1000 % 60} сек"
+                val statsText = "📊 Моя статистика в Бессмысленной Игре:\n• Всего кликов: ${prefs.getInt("total_clicks", 0)}\n• Всего очков: $bestScore\n• Время в игре: ${played / 60000} мин ${played / 1000 % 60} сек"
                 clipboardManager.setText(AnnotatedString(statsText))
             }) { Text("📋 Копировать") }
         }
