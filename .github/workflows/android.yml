@@ -39,6 +39,8 @@ jobs:
           PROPERTIES
       - name: Make Gradle wrapper executable
         run: chmod +x gradlew
+      - name: Test game rules
+        run: ./gradlew testDebugUnitTest
       - name: Build APK
         run: if [ -n "$KEYSTORE_B64" ]; then ./gradlew assembleRelease --stacktrace; else ./gradlew assembleDebug --stacktrace; fi
       - uses: actions/upload-artifact@v4

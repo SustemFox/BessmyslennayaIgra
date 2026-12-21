@@ -62,32 +62,6 @@ val thresholdMessages = mapOf(
     10000 to "ДЕСЯТЬ ТЫСЯЧ. Ты легенда бессмыслицы."
 )
 
-data class DiaryEntry(val score: Int, val phrase: String, val rank: String, val count: Int = 1)
-
-fun readDiary(prefs: SharedPreferences): List<DiaryEntry> {
-    val raw = prefs.getString("diary", null) ?: return emptyList()
-    return try {
-        val arr = JSONArray(raw)
-        val unique = linkedMapOf<String, DiaryEntry>()
-        for (i in 0 until arr.length()) {
-            val o = arr.optJSONObject(i) ?: continue
-            val phrase = o.optString("phrase").trim()
-            if (phrase.isEmpty()) continue
-            val count = o.optInt("count", 1).coerceAtLeast(1)
-            val first = unique[phrase]
-            unique[phrase] = first?.copy(count = first.count + count)
-                ?: DiaryEntry(o.optInt("score"), phrase, o.optString("rank"), count)
-        }
-        unique.values.toList()
-    } catch (_: Exception) { emptyList() }
-}
-
-fun writeDiary(prefs: SharedPreferences, entries: List<DiaryEntry>) {
-    val arr = JSONArray()
-    entries.forEach { e -> arr.put(JSONObject().put("score", e.score).put("phrase", e.phrase).put("rank", e.rank).put("count", e.count)) }
-    prefs.edit().putString("diary", arr.toString()).apply()
-}
-
 val titles = listOf("Нажми меня", "Не трогай", "Почти готово", "Возможно, сюда", "Кнопка", "Срочно нажми", "Осторожно!", "Тут что-то есть", "Не нажимай", "Последний шанс")
 
 enum class RandomEvent { NONE, RUN_AWAY, COLOR_SHIFT, DOUBLE_POINTS, SHRINK, UPSIDE_DOWN }
@@ -186,11 +160,12 @@ val amber = Color(0xFFFFB85B)
             val r = size.minDimension / 2
             drawCircle(Brush.radialGradient(listOf(tint.copy(alpha=.21f), surface), radius=r), r)
             val wave = pulse()
+            val stage = phaseIndex(score)
             repeat(100) { i ->
                 val angle = 2 * PI * i / 100
                 val unit = Offset(sin(angle).toFloat(), -cos(angle).toFloat())
                 val scatter = ((i * 37 + score % 100) % 29) / 29f
-                val distance = .81f + wave * (scatter - .64f) * .42f
+                val distance = .80f + wave * (scatter - .64f) * .42f + .045f * sin(angle * (stage+2)).toFloat()
                 drawCircle(tint.copy(alpha=.68f), r*(.012f + .009f*wave), center + unit*(r*distance))
                 if (i % 4 == 0) {
                     val lit = i/4 < score % 25
@@ -220,7 +195,8 @@ val amber = Color(0xFFFFB85B)
 @Composable private fun SettingsScreen(prefs: SharedPreferences, sound: Boolean, vibration: Boolean, onSound: (Boolean) -> Unit, onVibration: (Boolean) -> Unit, onBack: () -> Unit) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
-    val bestScore = prefs.getInt("best_score", 0)
+    var bestScore by remember { mutableIntStateOf(prefs.getInt("best_score", 0)) }
+    var fx by remember { mutableFloatStateOf(prefs.getFloat("effects",1f)) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp)) {
         DotText("НАСТРОЙКИ", Modifier.heightIn(max = 28.dp), mint)
         Spacer(Modifier.height(22.dp))
@@ -228,9 +204,17 @@ val amber = Color(0xFFFFB85B)
         Spacer(Modifier.height(12.dp))
         SettingToggle("Вибрация", "Тактильный отклик при нажатии", vibration, onVibration)
         Spacer(Modifier.height(22.dp))
+        Text("Интенсивность эффектов: ${(fx*100).roundToInt()}%", color=ink)
+        Slider(value=fx,onValueChange={ fx=it },steps=3,onValueChangeFinished={ prefs.edit().putFloat("effects",fx).apply() })
+        BackupPanel(prefs) {
+            bestScore = prefs.getInt("best_score",0)
+            fx = prefs.getFloat("effects",1f)
+            onSound(prefs.getBoolean("sound_enabled",true))
+            onVibration(prefs.getBoolean("vibration_enabled",true))
+        }
         Surface(shape = RoundedCornerShape(18.dp), color = surface) {
             Column(Modifier.fillMaxWidth().padding(18.dp)) {
-                Text("Рекорд", color = muted, fontSize = 14.sp)
+                Text("Всего очков", color = muted, fontSize = 14.sp)
                 DotText("$bestScore", Modifier.padding(vertical = 8.dp).heightIn(max = 32.dp), amber)
                 Text("единиц бессмысленности. Хотя он бессмысленный, как и всё здесь.", color = muted, fontSize = 12.sp)
             }
@@ -263,8 +247,7 @@ val amber = Color(0xFFFFB85B)
 @Composable private fun StatsScreen(prefs: SharedPreferences, onBack: () -> Unit) {
     val totalClicks = prefs.getInt("total_clicks", 0)
     val timePlayed = prefs.getLong("time_played_ms", 0).coerceAtLeast(0L)
-    val minutes = (timePlayed / 60000).toInt()
-    val seconds = ((timePlayed % 60000) / 1000).toInt()
+    val cards = remember { readDiary(prefs).map { it.phrase }.toSet() }
     val clicksPerMinute = if (timePlayed > 0) (totalClicks * 60000f / timePlayed).roundToInt() else 0
     val bestScore = prefs.getInt("best_score", 0)
     val thresholdReached = thresholdMessages.keys.count { it <= bestScore }
@@ -275,11 +258,17 @@ val amber = Color(0xFFFFB85B)
         Spacer(Modifier.height(22.dp))
         StatCard("Всего кликов", "$totalClicks", "нажатия без учёта множителей")
         Spacer(Modifier.height(12.dp))
-        StatCard("Время в игре", "$minutes мин $seconds сек", "которое не вернуть")
+        StatCard("Время в игре", duration(timePlayed), "Сегодня: ${duration(todayTime(prefs))}")
+        Spacer(Modifier.height(12.dp))
+        StatCard("Лучшая серия", "${prefs.getInt("chain",0)}", "Пик: ${prefs.getInt("peak",0)} нажатий за секунду")
+        Spacer(Modifier.height(12.dp))
+        StatCard("Игровые сессии", "${prefs.getInt("sessions",0)}", "Серии, пик и сессии считаются с 2.0")
+        Spacer(Modifier.height(12.dp))
+        StatCard("Коллекция", "${catalog.count { it.first in cards }}/${catalog.size}", "Без специальных записей")
         Spacer(Modifier.height(12.dp))
         StatCard("Кликов в минуту", "$clicksPerMinute", "в среднем за всё время игры")
         Spacer(Modifier.height(12.dp))
-        StatCard("Лучший счёт", "$bestScore", "рекорд, который никто не просил")
+        StatCard("Всего очков", "$bestScore", "С множителями и бонусами")
         Spacer(Modifier.height(12.dp))
         StatCard("Пройдено порогов", "$thresholdReached/${thresholdMessages.size}", "Следующий: ${thresholdMessages.keys.filter { it > bestScore }.minOrNull()?.toString() ?: "все пройдены"}")
         Spacer(Modifier.height(12.dp))
@@ -296,43 +285,5 @@ val amber = Color(0xFFFFB85B)
             DotText(value, Modifier.padding(vertical = 8.dp).heightIn(max = 28.dp), mint)
             Text(subtitle, color = muted, fontSize = 12.sp)
         }
-    }
-}
-
-@Composable private fun DiaryScreen(prefs: SharedPreferences, onBack: () -> Unit) {
-    var entries by remember { mutableStateOf(readDiary(prefs)) }
-    Column(Modifier.fillMaxSize().padding(24.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            DotText("Дневник", Modifier.weight(1f).height(24.dp), mint)
-            Spacer(Modifier.width(10.dp))
-            if (entries.isNotEmpty()) {
-                TextButton(onClick = {
-                    entries = emptyList()
-                    writeDiary(prefs, emptyList())
-                }) { Text("Очистить", color = Color(0xFFFF918A)) }
-            }
-        }
-        Spacer(Modifier.height(18.dp))
-        if (entries.isEmpty()) {
-            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Text("Пока пусто.\nКликай — фразы будут копиться здесь.", color = muted, textAlign = TextAlign.Center)
-            }
-        } else {
-            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(entries.reversed()) { entry ->
-                    Surface(shape = RoundedCornerShape(18.dp), color = surface) {
-                        Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text(entry.phrase, color = ink)
-                                Text("${entry.rank} • впервые: ${entry.score} очк.", color = amber, fontSize = 12.sp)
-                            }
-                            Text("×${entry.count}", modifier = Modifier.padding(start = 10.dp), color = mint, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-            }
-        }
-        Spacer(Modifier.height(18.dp))
-        OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth().height(54.dp)) { DotText("Назад", Modifier.height(16.dp), mint) }
     }
 }

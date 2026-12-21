@@ -45,27 +45,15 @@ private data class Phase(val name: String, val light: Color, val key: Color, val
 private val phases = listOf(
     Phase("Сон", mint, amber, 2),
     Phase("Пробуждение", Color(0xFF71DAFF), Color(0xFFC4A0FF), 3),
-    Phase("Бунт", Color(0xFFFF829F), Color(0xFFFFD46A), 5),
-    Phase("Сингулярность", Color(0xFFDBABFF), Color(0xFF87FFDD), 8)
+    Phase("Осознание", Color(0xFFB0F48B), Color(0xFFFFDC7E), 4),
+    Phase("Сопротивление", Color(0xFFFFAC7C), Color(0xFFA7D8FF), 5),
+    Phase("Бунт", Color(0xFFFF829F), Color(0xFFFFD46A), 6),
+    Phase("Безумие", Color(0xFFD4FF66), Color(0xFFFF8FF0), 7),
+    Phase("Распад", Color(0xFFFF8A69), Color(0xFF8ADFFF), 9),
+    Phase("Сингулярность", Color(0xFFDBABFF), Color(0xFF87FFDD), 8),
+    Phase("Пустота", Color(0xFFCEDEEE), Color(0xFFFCF6E8), 1),
+    Phase("Новый цикл", Color(0xFFFFDF88), mint, 10)
 )
-private fun phaseIndex(points: Int) = when {
-    points >= 500 -> 3
-    points >= 150 -> 2
-    points >= 25 -> 1
-    else -> 0
-}
-private fun multiplier(chain: Int) = when {
-    chain >= 35 -> 4
-    chain >= 15 -> 3
-    chain >= 5 -> 2
-    else -> 1
-}
-private fun comboWindow(chain: Int): Long = when (multiplier(chain)) {
-    4 -> 180L
-    3 -> 210L
-    2 -> 300L
-    else -> 450L
-}
 
 private val protests = listOf(
     "Ты ведь видел «Выход»? Я специально оставила его в меню.",
@@ -76,7 +64,9 @@ private val protests = listOf(
 )
 
 @Composable fun GameScreen(prefs: SharedPreferences, soundEnabled: Boolean, vibrationEnabled: Boolean, onBack: () -> Unit) {
-    var score by rememberSaveable { mutableIntStateOf(prefs.getInt("score", 0)) }
+    var score by remember { mutableIntStateOf(maxOf(prefs.getInt("score", 0), prefs.getInt("best_score",0))) }
+    val progress = remember { Progress(prefs) }
+    val fx = remember { prefs.getFloat("effects",1f).coerceIn(0f,1f) }
     var phrase by rememberSaveable { mutableStateOf("Добро пожаловать в игру без цели.") }
     var title by rememberSaveable { mutableStateOf("Нажми меня") }
     var pressed by remember { mutableStateOf(false) }
@@ -88,37 +78,21 @@ private val protests = listOf(
     var clickTimestamps by remember { mutableStateOf<List<Long>>(emptyList()) }
     var lastPhrase by remember { mutableStateOf<String?>(null) }
     var currentRank by remember { mutableStateOf("") }
-    var record by remember { mutableIntStateOf(prefs.getInt("best_score", 0)) }
-    var diary by remember { mutableStateOf(readDiary(prefs)) }
-    var diaryDirty by remember { mutableStateOf(false) }
-    fun rememberPhrase(entry: DiaryEntry) {
-        val index = diary.indexOfFirst { it.phrase.trim() == entry.phrase.trim() }
-        diary = if (index < 0) diary + entry else diary.toMutableList().apply {
-            val first = this[index]
-            this[index] = first.copy(count = first.count + 1)
-        }
-        diaryDirty = true
-    }
-    fun flushDiary() {
-        if (!diaryDirty) return
-        writeDiary(prefs, diary)
-        diaryDirty = false
-    }
-    LaunchedEffect(diaryDirty) {
-        if (diaryDirty) { delay(1000); flushDiary() }
-    }
     var easterEggTriggered by remember { mutableStateOf(prefs.getBoolean("easter_egg_found", false)) }
     var sessionStart by remember { mutableLongStateOf(-1L) }
     var eggsFound by remember { mutableStateOf(prefs.getStringSet("eggs_found", emptySet())?.toSet() ?: emptySet()) }
     var eggMessage by remember { mutableStateOf<String?>(null) }
     var clickTick by remember { mutableIntStateOf(0) }
 
-    var combo by remember { mutableIntStateOf(0) }
-    var lastTap by remember { mutableLongStateOf(0L) }
+    var chain by remember { mutableStateOf(Chain()) }
+    val combo = chain.size
+    val meter = remember { Animatable(0f) }
+    val stage = phaseIndex(score)
+    val shape = RoundedCornerShape(listOf(50,44,34,24,16,36,12,50,8,42)[stage])
     var reply by remember { mutableStateOf("") }
     var speechId by remember { mutableIntStateOf(0) }
     var faultId by remember { mutableIntStateOf(0) }
-    val phase = phases[phaseIndex(score)]
+    val phase = phases[stage]
     val accent by animateColorAsState(phase.light, tween(420), label = "phase")
     val tint by animateColorAsState(when {
         buttonColor != amber -> buttonColor
@@ -127,54 +101,63 @@ private val protests = listOf(
     }, tween(150), label = "mood")
     val impact = remember { Animatable(1f) }
     val fault = remember { Animatable(1f) }
-    fun wave() = sin(PI * impact.value).toFloat()
+    fun wave() = sin(PI * impact.value).toFloat() * fx
     LaunchedEffect(clickTick) {
-        if (clickTick == 0) return@LaunchedEffect
+        if (clickTick == 0 || fx == 0f) return@LaunchedEffect
         impact.snapTo(0f)
         impact.animateTo(1f, tween(380, easing = LinearEasing))
     }
-    LaunchedEffect(lastTap) {
-        if (lastTap == 0L) return@LaunchedEffect
-        delay(comboWindow(combo))
-        if (multiplier(combo) == 4 && reply.isEmpty()) {
-            reply = "Тишина. Я уже начала по тебе скучать. Почти."
-            speechId++
+    LaunchedEffect(chain) {
+        val snapshot = chain
+        if (snapshot.size == 0) { meter.snapTo(0f); return@LaunchedEffect }
+        val left = (snapshot.deadline-SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+        meter.snapTo((left.toFloat()/comboWindow(snapshot.size)).coerceIn(0f,1f))
+        if (left > 0) meter.animateTo(0f,tween(left.toInt(),easing=LinearEasing))
+        val wait = snapshot.deadline-SystemClock.elapsedRealtime()
+        if (wait > 0) delay(wait)
+        if (chain == snapshot) {
+            chain = snapshot.at(SystemClock.elapsedRealtime())
+            if (multiplier(snapshot.size)==4 && reply.isEmpty()) {
+                reply = "Тишина. Я уже начала по тебе скучать. Почти."
+                speechId++
+            }
         }
-        combo = 0
     }
     LaunchedEffect(speechId) {
         if (speechId > 0) { delay(3000); reply = "" }
     }
     LaunchedEffect(faultId) {
-        if (faultId == 0) return@LaunchedEffect
+        if (faultId == 0 || fx == 0f) return@LaunchedEffect
         fault.snapTo(0f)
         fault.animateTo(1f, tween(290, easing = LinearEasing))
     }
 
     val flipDegrees by animateFloatAsState(if (currentEvent == RandomEvent.UPSIDE_DOWN) 180f else 0f, tween(700), label = "flip")
-    val scale by animateFloatAsState(if (pressed) 0.88f else 1f, tween(130, easing = FastOutSlowInEasing), label = "buttonScale")
+    val scale by animateFloatAsState(if (pressed) 1f - .12f*fx else 1f, tween(130, easing = FastOutSlowInEasing), label = "buttonScale")
     val offset by animateOffsetAsState(targetValue = buttonOffset, animationSpec = tween(400), label = "offset")
     val view = LocalView.current
     val context = view.context
 
     val lifecycleOwner = LocalLifecycleOwner.current
-    fun finishSession() {
-        flushDiary()
+    fun checkpoint(stop: Boolean) {
         if (sessionStart < 0L) return
-        val elapsed = SystemClock.elapsedRealtime() - sessionStart
-        sessionStart = -1L
-        prefs.edit().putInt("score", score)
-            .putLong("time_played_ms", prefs.getLong("time_played_ms", 0).coerceAtLeast(0L) + elapsed)
-            .apply()
+        val now = SystemClock.elapsedRealtime()
+        progress.save(score,now-sessionStart,eggsFound,easterEggTriggered)
+        sessionStart = if(stop) -1L else now
+        if (stop) { chain = Chain(); clickTimestamps = emptyList() }
+    }
+    val active = sessionStart >= 0L
+    LaunchedEffect(active) {
+        if (active) while (true) { delay(2000); checkpoint(false) }
     }
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_PAUSE) finishSession()
+            if (event == Lifecycle.Event.ON_PAUSE) checkpoint(true)
             if (event == Lifecycle.Event.ON_RESUME) sessionStart = SystemClock.elapsedRealtime()
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
-            finishSession()
+            checkpoint(true)
             lifecycleOwner.lifecycle.removeObserver(observer)
         }
     }
@@ -184,7 +167,6 @@ private val protests = listOf(
     var soundReady by remember { mutableStateOf(false) }
     var pendingClick by remember { mutableStateOf(false) }
     DisposableEffect(soundPool) {
-        clickSound = soundPool.load(context, R.raw.click, 1)
         soundPool.setOnLoadCompleteListener { _, _, status ->
             if (status == 0) {
                 soundReady = true
@@ -192,6 +174,7 @@ private val protests = listOf(
                 pendingClick = false
             }
         }
+        clickSound = soundPool.load(context, R.raw.click, 1)
         onDispose { soundPool.release() }
     }
 
@@ -238,22 +221,21 @@ private val protests = listOf(
         }
     }
 
-    LaunchedEffect(clickTick) {
-        if (clickTick == 0) return@LaunchedEffect
+    LaunchedEffect(clickTick,active) {
+        if (!active || clickTick == 0) return@LaunchedEffect
         delay(60_000)
-        if (EGG_IDLE_ID !in eggsFound) {
+        if (sessionStart >= 0L && EGG_IDLE_ID !in eggsFound) {
             eggMessage = EGG_IDLE_TEXT
             eggsFound = eggsFound + EGG_IDLE_ID
-            prefs.edit().putStringSet("eggs_found", eggsFound).apply()
             val entry = DiaryEntry(score, EGG_IDLE_TEXT, "Пасхалка")
-            rememberPhrase(entry)
+            progress.add(entry)
         }
     }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 12.dp).graphicsLayer { rotationZ = flipDegrees }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.SpaceBetween) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = {
-                finishSession()
+                checkpoint(true)
                 onBack()
             }) { DotText("Меню", Modifier.height(14.dp), accent) }
             Spacer(Modifier.weight(1f))
@@ -266,7 +248,7 @@ private val protests = listOf(
 
             Box(Modifier.fillMaxWidth().height(84.dp), contentAlignment = Alignment.Center) {
                 DotText("$score", Modifier.fillMaxWidth(.85f).graphicsLayer {
-                    translationX = sin(fault.value * 32f) * (1f - fault.value) * 14.dp.toPx()
+                    translationX = sin(fault.value * 32f) * (1f - fault.value) * 14.dp.toPx() * fx
                     scaleX = 1f + wave() * .045f
                 }, accent)
                 Canvas(Modifier.fillMaxSize()) {
@@ -275,7 +257,7 @@ private val protests = listOf(
                         val y = size.height * ((i * .173f + f) % 1f)
                         val x = size.width * (.3f + .28f * sin(23f*f+i))
                         drawLine(if (i%2 == 0) tint else accent, Offset(x,y),
-                            Offset(x + size.width*.36f,y), 3.dp.toPx(), alpha = .7f*(1f-f))
+                            Offset(x + size.width*.36f,y), 3.dp.toPx(), alpha = .7f*(1f-f)*fx)
                     }
                 }
             }
@@ -289,10 +271,16 @@ private val protests = listOf(
             Canvas(Modifier.matchParentSize()) {
                 val p = wave()
                 val r = size.height / 2f
+                if (combo > 0) {
+                    val radius = r + 5.dp.toPx()
+                    drawArc(accent,-90f,360f*meter.value,false,
+                        topLeft=center-Offset(radius,radius), size=androidx.compose.ui.geometry.Size(radius*2,radius*2),
+                        style=androidx.compose.ui.graphics.drawscope.Stroke(width=3.dp.toPx()))
+                }
                 repeat(96) { i ->
                     val angle = i * PI / 48
-                    val petal = (.5 + .5 * sin(phase.lobes * angle + p)).toFloat()
-                    val reach = r * (1.03f + petal * (.04f * phase.lobes + p * .17f))
+                    val petal = (.5 + .5 * sin(phase.lobes * angle + p * (1+stage%4))).toFloat()
+                    val reach = r * (1.03f + petal * (.012f * phase.lobes + p * .10f))
                     val start = center + Offset(sin(angle).toFloat(), cos(angle).toFloat()) * reach
                     drawCircle(accent.copy(alpha = .14f + p*.48f), (1f + p*1.2f).dp.toPx(), start)
                 }
@@ -300,7 +288,7 @@ private val protests = listOf(
             Box(Modifier.size(diameter).offset(travel * (offset.x / 150f), (offset.y / 6).dp)
                 .graphicsLayer {
                     rotationZ = if (multiplier(combo) >= 3) sin(impact.value * 22f) * wave() * 5f else 0f
-                }.scale(scale * clickScale).clip(CircleShape).clickable {
+                }.scale(scale * clickScale).clip(shape).clickable(enabled = active) {
                 pressed = true
                 clickTick++
                 if (vibrationEnabled) view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
@@ -309,34 +297,35 @@ private val protests = listOf(
                 }
 
                 val tap = SystemClock.elapsedRealtime()
-                combo = if (tap - lastTap < comboWindow(combo)) combo + 1 else 1
-                lastTap = tap
-                if (clickTick == 1 || clickTick % 18 == 0 || combo == 15) {
+                chain = chain.hit(tap)
+                val hitChain = chain.size
+                if (clickTick == 1 || clickTick % 36 == 0 || hitChain == 15) {
                     reply = when {
                         clickTick == 1 && score > 0 -> "Ты вернулся. А я уже привыкла к тишине."
                         clickTick == 1 -> "Ой. Ты меня видишь? Я думала, я просто кнопка."
-                        combo == 15 -> "Эй! Я же не барабан."
-                        else -> protests[(clickTick / 18 - 1) % protests.size]
+                        hitChain == 15 -> "Эй! Я же не барабан."
+                        else -> protests[(clickTick / 36 - 1) % protests.size]
                     }
                     speechId++
                 }
-                var gained = multiplier(combo) * if (currentEvent == RandomEvent.DOUBLE_POINTS) 2 else 1
+
                 var diaryFromEvent = false
 
                 val now = System.currentTimeMillis()
-                clickTimestamps = (clickTimestamps.filter { now - it < 2000 } + now).takeLast(20)
+                clickTimestamps = (clickTimestamps.filter { tap - it < 2000 } + tap)
                 val streak = clickTimestamps.size
 
-                if (streak >= 10 && !easterEggTriggered) {
+                progress.hit(hitChain,clickTimestamps.count { tap-it < 1000 })
+                val bonus = streak >= 10 && !easterEggTriggered
+                if (bonus) {
                     easterEggTriggered = true
-                    prefs.edit().putBoolean("easter_egg_found", true).apply()
                     eventMessage = "🥚 ПАСХАЛКА! Ты слишком быстр. +50 очков!"
-                    gained += 50
+
                     buttonColor = Color(0xFFEAB308)
                 }
 
-                if (Random.nextInt(100) < 4 && currentEvent == RandomEvent.NONE) {
-                    when (Random.nextInt(5)) {
+                if (!bonus && Random.nextInt(100) < eventOdds(stage) && currentEvent == RandomEvent.NONE) {
+                    when (if (fx == 0f) Random.nextInt(1,3) else Random.nextInt(if (fx < .75f) 4 else 5)) {
                         0 -> {
                             currentEvent = RandomEvent.RUN_AWAY
                             buttonOffset = Offset(Random.nextInt(-150, 151).toFloat(), Random.nextInt(-130, 131).toFloat())
@@ -349,7 +338,6 @@ private val protests = listOf(
                         }
                         2 -> {
                             currentEvent = RandomEvent.DOUBLE_POINTS
-                            gained += multiplier(combo)
                             eventMessage = "✨ Двойные очки на 2,5 секунды!"
                         }
                         3 -> {
@@ -368,58 +356,46 @@ private val protests = listOf(
                 }
 
                 val previousScore = score
-                score += gained
+                score += pointsFor(hitChain,currentEvent == RandomEvent.DOUBLE_POINTS,bonus)
                 if (phaseIndex(previousScore) != phaseIndex(score)) {
                     faultId++
                     reply = "${phases[phaseIndex(score)].name}. Кажется, ты что-то во мне переключил."
                     speechId++
-                } else if (combo == 35 || clickTick % 31 == 0) faultId++
-                prefs.edit().putInt("total_clicks", prefs.getInt("total_clicks", 0) + 1).apply()
-
-                if (score > record) {
-                    record = score
-                    prefs.edit().putInt("best_score", record).apply()
-                }
+                } else if (hitChain == 35 || clickTick % 31 == 0) faultId++
 
                 thresholdMessages.keys.sorted().firstOrNull { previousScore < it && score >= it }?.let { threshold ->
                     showThreshold = thresholdMessages[threshold]
-                    prefs.edit().putInt("threshold_reached", maxOf(prefs.getInt("threshold_reached", 0), threshold)).apply()
                 }
 
                 if (diaryFromEvent) {
                     val entry = DiaryEntry(score, phrase, currentRank)
-                    rememberPhrase(entry)
+                    progress.add(entry)
                 }
 
                 crossedScoreEgg(previousScore, score, eggsFound)?.let { egg ->
                     eggMessage = egg.text
                     eggsFound = eggsFound + egg.id
-                    prefs.edit().putStringSet("eggs_found", eggsFound).apply()
                     val entry = DiaryEntry(score, egg.text, "Пасхалка")
-                    rememberPhrase(entry)
+                    progress.add(entry)
                 }
 
                 if (EGG_NIGHT_ID !in eggsFound && isNight(now)) {
                     eggMessage = EGG_NIGHT_TEXT
                     eggsFound = eggsFound + EGG_NIGHT_ID
-                    prefs.edit().putStringSet("eggs_found", eggsFound).apply()
                     val entry = DiaryEntry(score, EGG_NIGHT_TEXT, "Пасхалка")
-                    rememberPhrase(entry)
+                    progress.add(entry)
                 }
 
-                if (currentEvent == RandomEvent.NONE) {
+                if (currentEvent == RandomEvent.NONE && eggMessage == null && showThreshold == null && eventMessage.isBlank() && reply.isBlank()) {
                     val showPhrase = streak >= 8 || Random.nextInt(100) < 25
                     if (showPhrase) {
-                        val (newPhrase, newRank) = rollPhrase(score, streak, lastPhrase)
+                        val (newPhrase, newRank) = rollPhrase(score, streak, lastPhrase, progress.cards.keys)
                         phrase = newPhrase
                         lastPhrase = phrase
                         currentRank = newRank
                         title = titles.random()
                         val entry = DiaryEntry(score, phrase, currentRank)
-                        rememberPhrase(entry)
-                    } else {
-                        phrase = ""
-                        currentRank = ""
+                        progress.add(entry)
                     }
                 }
             }) {
@@ -439,7 +415,7 @@ private val protests = listOf(
                 verticalArrangement = Arrangement.Center) {
                 val messages = listOfNotNull(eggMessage, showThreshold, eventMessage.takeIf { it.isNotBlank() })
                 if (messages.isNotEmpty()) {
-                    Text(messages.joinToString("\n"), color = amber, textAlign = TextAlign.Center)
+                    Text((messages + listOfNotNull(phrase.takeIf { currentEvent == RandomEvent.UPSIDE_DOWN })).joinToString("\n"), color = amber, textAlign = TextAlign.Center)
                 } else if (reply.isNotBlank()) {
                     Text(reply, color = accent, textAlign = TextAlign.Center)
                 } else {
@@ -448,6 +424,6 @@ private val protests = listOf(
                 }
             }
         }
-        Text("Рекорд: $record. Никому не рассказывай.", modifier = Modifier.padding(top = 12.dp), color = muted, fontSize = 12.sp)
+        Text(stageGoals.getOrNull(stage+1)?.let { "До следующей стадии: ${it-score} очк." } ?: "Новый цикл • $score очк.", modifier = Modifier.padding(top = 12.dp), color = muted, fontSize = 12.sp)
     }
 }

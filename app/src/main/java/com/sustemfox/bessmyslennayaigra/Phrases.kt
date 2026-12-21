@@ -554,25 +554,21 @@ private val ranks = listOf(
     RankDef("Просветлённая", 10000, 2, enlightenedPhrases)
 )
 
-private fun pickFrom(pool: List<String>, last: String?): String {
-    val candidates = pool.filter { it != last }
-    return (candidates.ifEmpty { pool }).random()
-}
+val catalog = ranks.flatMap { rank -> rank.pool.map { it.trim() to rank.name } } +
+    fastPhrases.map { it.trim() to "Быстрая" } + ultraFastPhrases.map { it.trim() to "Сверхзвуковая" }
+val catalogRanks = catalog.map { it.second }.distinct()
 
-/**
- * Возвращает (фраза, ранг).
- * Быстрые серии дают скоростные ранги; иначе ранг выбирается
- * по весу среди рангов, открытых текущим счётом.
- */
-fun rollPhrase(score: Int, streak: Int, lastPhrase: String?): Pair<String, String> {
-    if (streak >= 15) return pickFrom(ultraFastPhrases, lastPhrase) to "Сверхзвуковая"
-    if (streak >= 8) return pickFrom(fastPhrases, lastPhrase) to "Быстрая"
-    val unlocked = ranks.filter { score >= it.minScore }
-    val total = unlocked.sumOf { it.weight }
-    var roll = Random.nextInt(total)
-    for (rank in unlocked) {
-        roll -= rank.weight
-        if (roll < 0) return pickFrom(rank.pool, lastPhrase) to rank.name
+fun rollPhrase(score: Int, streak: Int, lastPhrase: String?, known: Set<String>, rng: Random = Random.Default): Pair<String, String> {
+    fun pick(pool: List<String>, name: String): Pair<String,String> {
+        val available = pool.filterNot { it.trim() == lastPhrase }
+        val fresh = if (rng.nextInt(100) < 55) available.filterNot { it.trim() in known } else emptyList()
+        return fresh.ifEmpty { available }.random(rng).trim() to name
     }
-    return pickFrom(earlyPhrases, lastPhrase) to "Обычная"
+    val speed = rng.nextInt(100)
+    if (streak >= 15 && speed < 20) return pick(ultraFastPhrases, "Сверхзвуковая")
+    if (streak >= 8 && speed < 35) return pick(fastPhrases, "Быстрая")
+    val unlocked = ranks.filter { score >= it.minScore }
+    var roll = rng.nextInt(unlocked.sumOf { it.weight })
+    val rank = unlocked.first { roll -= it.weight; roll < 0 }
+    return pick(rank.pool, rank.name)
 }
