@@ -62,22 +62,29 @@ val thresholdMessages = mapOf(
     10000 to "ДЕСЯТЬ ТЫСЯЧ. Ты легенда бессмыслицы."
 )
 
-data class DiaryEntry(val score: Int, val phrase: String, val rank: String)
+data class DiaryEntry(val score: Int, val phrase: String, val rank: String, val count: Int = 1)
 
 fun readDiary(prefs: SharedPreferences): List<DiaryEntry> {
     val raw = prefs.getString("diary", null) ?: return emptyList()
     return try {
         val arr = JSONArray(raw)
-        (0 until arr.length()).mapNotNull { i ->
-            val o = arr.getJSONObject(i)
-            DiaryEntry(o.getInt("score"), o.getString("phrase"), o.getString("rank"))
-        }.distinctBy { it.phrase.trim() }
+        val unique = linkedMapOf<String, DiaryEntry>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val phrase = o.optString("phrase").trim()
+            if (phrase.isEmpty()) continue
+            val count = o.optInt("count", 1).coerceAtLeast(1)
+            val first = unique[phrase]
+            unique[phrase] = first?.copy(count = first.count + count)
+                ?: DiaryEntry(o.optInt("score"), phrase, o.optString("rank"), count)
+        }
+        unique.values.toList()
     } catch (_: Exception) { emptyList() }
 }
 
 fun writeDiary(prefs: SharedPreferences, entries: List<DiaryEntry>) {
     val arr = JSONArray()
-    entries.forEach { e -> arr.put(JSONObject().put("score", e.score).put("phrase", e.phrase).put("rank", e.rank)) }
+    entries.forEach { e -> arr.put(JSONObject().put("score", e.score).put("phrase", e.phrase).put("rank", e.rank).put("count", e.count)) }
     prefs.edit().putString("diary", arr.toString()).apply()
 }
 
@@ -239,7 +246,8 @@ val amber = Color(0xFFFFB85B)
                 context.startActivity(Intent.createChooser(intent, "Поделиться результатом"))
             }) { Text("📤 Поделиться") }
             TextButton(onClick = {
-                val statsText = "📊 Моя статистика в Бессмысленной Игре:\n• Всего кликов: ${prefs.getInt("total_clicks", 0)}\n• Лучший счёт: $bestScore\n• Время в игре: ${prefs.getLong("time_played_ms", 0) / 60000} мин"
+                val played = prefs.getLong("time_played_ms", 0).coerceAtLeast(0L)
+                val statsText = "📊 Моя статистика в Бессмысленной Игре:\n• Всего кликов: ${prefs.getInt("total_clicks", 0)}\n• Лучший счёт: $bestScore\n• Время в игре: ${played / 60000} мин ${played / 1000 % 60} сек"
                 clipboardManager.setText(AnnotatedString(statsText))
             }) { Text("📋 Копировать") }
         }
@@ -254,27 +262,28 @@ val amber = Color(0xFFFFB85B)
 
 @Composable private fun StatsScreen(prefs: SharedPreferences, onBack: () -> Unit) {
     val totalClicks = prefs.getInt("total_clicks", 0)
-    val timePlayed = prefs.getLong("time_played_ms", 0)
+    val timePlayed = prefs.getLong("time_played_ms", 0).coerceAtLeast(0L)
     val minutes = (timePlayed / 60000).toInt()
     val seconds = ((timePlayed % 60000) / 1000).toInt()
     val clicksPerMinute = if (timePlayed > 0) (totalClicks * 60000f / timePlayed).roundToInt() else 0
     val bestScore = prefs.getInt("best_score", 0)
-    val thresholdReached = prefs.getInt("threshold_reached", 0)
-    val eggsFound = prefs.getStringSet("eggs_found", emptySet())?.size ?: 0
+    val thresholdReached = thresholdMessages.keys.count { it <= bestScore }
+    val eggsFound = (prefs.getStringSet("eggs_found", emptySet())?.size ?: 0) +
+        (if (prefs.getBoolean("easter_egg_found", false)) 1 else 0)
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp)) {
         DotText("СТАТИСТИКА", Modifier.heightIn(max = 28.dp), mint)
         Spacer(Modifier.height(22.dp))
-        StatCard("Всего кликов", "$totalClicks", "единиц бессмысленности потрачено")
+        StatCard("Всего кликов", "$totalClicks", "нажатия без учёта множителей")
         Spacer(Modifier.height(12.dp))
         StatCard("Время в игре", "$minutes мин $seconds сек", "которое не вернуть")
         Spacer(Modifier.height(12.dp))
-        StatCard("Кликов в минуту", "$clicksPerMinute", "скорость бессмыслицы")
+        StatCard("Кликов в минуту", "$clicksPerMinute", "в среднем за всё время игры")
         Spacer(Modifier.height(12.dp))
         StatCard("Лучший счёт", "$bestScore", "рекорд, который никто не просил")
         Spacer(Modifier.height(12.dp))
-        StatCard("Достигнут порог", "$thresholdReached", "уровень абсурда")
+        StatCard("Пройдено порогов", "$thresholdReached/${thresholdMessages.size}", "Следующий: ${thresholdMessages.keys.filter { it > bestScore }.minOrNull()?.toString() ?: "все пройдены"}")
         Spacer(Modifier.height(12.dp))
-        StatCard("Найдено пасхалок", "$eggsFound", "тоже без смысла")
+        StatCard("Найдено пасхалок", "$eggsFound/${scoreEggs.size + 3}", "включая серию быстрых нажатий")
         Spacer(Modifier.height(18.dp))
         OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth().height(54.dp)) { DotText("Назад", Modifier.height(16.dp), mint) }
     }
@@ -315,9 +324,9 @@ val amber = Color(0xFFFFB85B)
                         Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text(entry.phrase, color = ink)
-                                Text("ранг: ${entry.rank}", color = amber, fontSize = 12.sp)
+                                Text("${entry.rank} • впервые: ${entry.score} очк.", color = amber, fontSize = 12.sp)
                             }
-                            Text("${entry.score}", color = muted, fontWeight = FontWeight.Bold)
+                            Text("×${entry.count}", modifier = Modifier.padding(start = 10.dp), color = mint, fontWeight = FontWeight.Bold)
                         }
                     }
                 }

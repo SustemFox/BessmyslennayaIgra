@@ -90,13 +90,25 @@ private val protests = listOf(
     var currentRank by remember { mutableStateOf("") }
     var record by remember { mutableIntStateOf(prefs.getInt("best_score", 0)) }
     var diary by remember { mutableStateOf(readDiary(prefs)) }
+    var diaryDirty by remember { mutableStateOf(false) }
     fun rememberPhrase(entry: DiaryEntry) {
-        if (diary.any { it.phrase.trim() == entry.phrase.trim() }) return
-        diary = diary + entry
+        val index = diary.indexOfFirst { it.phrase.trim() == entry.phrase.trim() }
+        diary = if (index < 0) diary + entry else diary.toMutableList().apply {
+            val first = this[index]
+            this[index] = first.copy(count = first.count + 1)
+        }
+        diaryDirty = true
+    }
+    fun flushDiary() {
+        if (!diaryDirty) return
         writeDiary(prefs, diary)
+        diaryDirty = false
+    }
+    LaunchedEffect(diaryDirty) {
+        if (diaryDirty) { delay(1000); flushDiary() }
     }
     var easterEggTriggered by remember { mutableStateOf(prefs.getBoolean("easter_egg_found", false)) }
-    var sessionStart by remember { mutableStateOf(System.currentTimeMillis()) }
+    var sessionStart by remember { mutableLongStateOf(-1L) }
     var eggsFound by remember { mutableStateOf(prefs.getStringSet("eggs_found", emptySet())?.toSet() ?: emptySet()) }
     var eggMessage by remember { mutableStateOf<String?>(null) }
     var clickTick by remember { mutableIntStateOf(0) }
@@ -146,24 +158,23 @@ private val protests = listOf(
     val context = view.context
 
     val lifecycleOwner = LocalLifecycleOwner.current
+    fun finishSession() {
+        flushDiary()
+        if (sessionStart < 0L) return
+        val elapsed = SystemClock.elapsedRealtime() - sessionStart
+        sessionStart = -1L
+        prefs.edit().putInt("score", score)
+            .putLong("time_played_ms", prefs.getLong("time_played_ms", 0).coerceAtLeast(0L) + elapsed)
+            .apply()
+    }
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_PAUSE) {
-                prefs.edit()
-                    .putInt("score", score)
-                    .putLong("time_played_ms", prefs.getLong("time_played_ms", 0) + (System.currentTimeMillis() - sessionStart))
-                    .apply()
-                sessionStart = System.currentTimeMillis()
-            } else if (event == Lifecycle.Event.ON_RESUME) {
-                sessionStart = System.currentTimeMillis()
-            }
+            if (event == Lifecycle.Event.ON_PAUSE) finishSession()
+            if (event == Lifecycle.Event.ON_RESUME) sessionStart = SystemClock.elapsedRealtime()
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
-            prefs.edit()
-                .putInt("score", score)
-                .putLong("time_played_ms", prefs.getLong("time_played_ms", 0) + (System.currentTimeMillis() - sessionStart))
-                .apply()
+            finishSession()
             lifecycleOwner.lifecycle.removeObserver(observer)
         }
     }
@@ -239,41 +250,41 @@ private val protests = listOf(
         }
     }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 12.dp).graphicsLayer { rotationZ = flipDegrees }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 12.dp).graphicsLayer { rotationZ = flipDegrees }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.SpaceBetween) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = {
-                prefs.edit().putInt("score", score).putLong("time_played_ms", prefs.getLong("time_played_ms", 0) + (System.currentTimeMillis() - sessionStart)).apply()
-                sessionStart = System.currentTimeMillis()
+                finishSession()
                 onBack()
             }) { DotText("Меню", Modifier.height(14.dp), accent) }
             Spacer(Modifier.weight(1f))
             Text("${phase.name}  /  Ур. ${score / 25 + 1}", color = accent)
         }
-        DotText(if (multiplier(combo) >= 2) "КОМБО $combo  X${multiplier(combo)}" else "ПРИЧИНА НЕ НАЙДЕНА",
-            Modifier.fillMaxWidth(.84f).height(19.dp), if (multiplier(combo) >= 2) tint else ink)
-        Spacer(Modifier.height(20.dp))
+        Column(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            DotText(if (multiplier(combo) >= 2) "КОМБО $combo  X${multiplier(combo)}" else "ПРИЧИНА НЕ НАЙДЕНА",
+                Modifier.fillMaxWidth(.84f).height(19.dp), if (multiplier(combo) >= 2) tint else ink)
+            Spacer(Modifier.height(20.dp))
 
-        Box(Modifier.fillMaxWidth().height(84.dp), contentAlignment = Alignment.Center) {
-            DotText("$score", Modifier.fillMaxWidth(.85f).graphicsLayer {
-                translationX = sin(fault.value * 32f) * (1f - fault.value) * 14.dp.toPx()
-                scaleX = 1f + wave() * .045f
-            }, accent)
-            Canvas(Modifier.fillMaxSize()) {
-                val f = fault.value
-                if (f < 1f) repeat(7) { i ->
-                    val y = size.height * ((i * .173f + f) % 1f)
-                    val x = size.width * (.3f + .28f * sin(23f*f+i))
-                    drawLine(if (i%2 == 0) tint else accent, Offset(x,y),
-                        Offset(x + size.width*.36f,y), 3.dp.toPx(), alpha = .7f*(1f-f))
+            Box(Modifier.fillMaxWidth().height(84.dp), contentAlignment = Alignment.Center) {
+                DotText("$score", Modifier.fillMaxWidth(.85f).graphicsLayer {
+                    translationX = sin(fault.value * 32f) * (1f - fault.value) * 14.dp.toPx()
+                    scaleX = 1f + wave() * .045f
+                }, accent)
+                Canvas(Modifier.fillMaxSize()) {
+                    val f = fault.value
+                    if (f < 1f) repeat(7) { i ->
+                        val y = size.height * ((i * .173f + f) % 1f)
+                        val x = size.width * (.3f + .28f * sin(23f*f+i))
+                        drawLine(if (i%2 == 0) tint else accent, Offset(x,y),
+                            Offset(x + size.width*.36f,y), 3.dp.toPx(), alpha = .7f*(1f-f))
+                    }
                 }
             }
+            Spacer(Modifier.height(14.dp))
+            DotText("единиц бессмысленности", Modifier.fillMaxWidth(.92f).height(14.dp), muted)
         }
-        Spacer(Modifier.height(14.dp))
-        DotText("единиц бессмысленности", Modifier.fillMaxWidth(.92f).height(14.dp), muted)
-        Spacer(Modifier.height(26.dp))
         val clickScale = if (currentEvent == RandomEvent.SHRINK) 0.7f else 1f
-        BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            val diameter = minOf(240.dp, maxWidth * .82f)
+        BoxWithConstraints(Modifier.fillMaxWidth().padding(vertical = 24.dp), contentAlignment = Alignment.Center) {
+            val diameter = minOf(280.dp, maxWidth * .82f)
             val travel = (maxWidth - diameter) / 2
             Canvas(Modifier.matchParentSize()) {
                 val p = wave()
@@ -422,7 +433,6 @@ private val protests = listOf(
                 Dial(score, tint, face, accent, combo) { wave() }
             }
         }
-        Spacer(Modifier.height(26.dp))
         Surface(color = Color(0xFF132027), shape = RoundedCornerShape(18.dp),
             modifier = Modifier.widthIn(max = 460.dp).fillMaxWidth().heightIn(min = 96.dp)) {
             Column(Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally,
@@ -438,7 +448,6 @@ private val protests = listOf(
                 }
             }
         }
-        Spacer(Modifier.height(20.dp))
-        Text("Рекорд: $record. Никому не рассказывай.", color = muted, fontSize = 12.sp)
+        Text("Рекорд: $record. Никому не рассказывай.", modifier = Modifier.padding(top = 12.dp), color = muted, fontSize = 12.sp)
     }
 }
