@@ -173,20 +173,32 @@ val amber = Color(0xFFFFB85B)
     }
 }
 
-@Composable fun Dial(score: Int, tint: Color, label: String) {
+@Composable fun Dial(score: Int, tint: Color, label: String, accent: Color, combo: Int, pulse: () -> Float) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
             val r = size.minDimension / 2
             drawCircle(Brush.radialGradient(listOf(tint.copy(alpha=.21f), surface), radius=r), r)
+            val wave = pulse()
             repeat(100) { i ->
                 val angle = 2 * PI * i / 100
                 val unit = Offset(sin(angle).toFloat(), -cos(angle).toFloat())
-                drawCircle(tint.copy(alpha=.6f), r*.012f, center + unit*(r*.81f))
+                val scatter = ((i * 37 + score % 100) % 29) / 29f
+                val distance = .81f + wave * (scatter - .64f) * .42f
+                drawCircle(tint.copy(alpha=.68f), r*(.012f + .009f*wave), center + unit*(r*distance))
                 if (i % 4 == 0) {
                     val lit = i/4 < score % 25
                     val pos = center + unit*(r*.935f)
-                    if (lit) drawCircle(mint.copy(alpha=.14f), r*.058f, pos)
-                    drawCircle(if (lit) mint else Color(0xFF385057), r*.031f, pos)
+                    if (lit) drawCircle(accent.copy(alpha=.17f), r*.058f, pos)
+                    drawCircle(if (lit) accent else Color(0xFF385057), r*.031f, pos)
+                }
+            }
+            // Two LED eyes: sleepy, startled, then furious.
+            for (side in listOf(-1, 1)) {
+                for (x in -2..2) for (y in -1..1) {
+                    if (combo < 3 && y != 0) continue
+                    val slant = if (combo >= 6) -x * side * .65f else 0f
+                    val pos = center + Offset((side*.2f + x*.034f)*r, (-.48f + (y+slant)*.034f)*r)
+                    drawCircle(tint, r*.015f, pos)
                 }
             }
         }
@@ -194,7 +206,7 @@ val amber = Color(0xFFFFB85B)
         val lines = if (label.length <= 8) label else (1 until words.size)
             .map { words.take(it).joinToString(" ") + "\n" + words.drop(it).joinToString(" ") }
             .minByOrNull { it.lines().maxOf { part -> part.length } } ?: label
-        DotText(lines, Modifier.fillMaxWidth(.69f).heightIn(max = 72.dp), tint)
+        DotText(lines, Modifier.offset(y = 9.dp).fillMaxWidth(.66f).heightIn(max = 58.dp), tint)
     }
 }
 

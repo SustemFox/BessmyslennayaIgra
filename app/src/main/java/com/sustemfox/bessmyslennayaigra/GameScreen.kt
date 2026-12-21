@@ -1,6 +1,12 @@
 package com.sustemfox.bessmyslennayaigra
 
 import android.content.SharedPreferences
+import android.os.SystemClock
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.Canvas
+import kotlin.math.*
 import android.media.AudioAttributes
 import android.media.SoundPool
 import android.view.HapticFeedbackConstants
@@ -35,6 +41,33 @@ import androidx.lifecycle.LifecycleEventObserver
 import kotlinx.coroutines.delay
 import kotlin.random.Random
 
+private data class Phase(val name: String, val light: Color, val key: Color, val lobes: Int)
+private val phases = listOf(
+    Phase("Сон", mint, amber, 2),
+    Phase("Пробуждение", Color(0xFF71DAFF), Color(0xFFC4A0FF), 3),
+    Phase("Бунт", Color(0xFFFF829F), Color(0xFFFFD46A), 5),
+    Phase("Сингулярность", Color(0xFFDBABFF), Color(0xFF87FFDD), 8)
+)
+private fun phaseIndex(points: Int) = when {
+    points >= 500 -> 3
+    points >= 150 -> 2
+    points >= 25 -> 1
+    else -> 0
+}
+private fun multiplier(chain: Int) = when {
+    chain >= 12 -> 4
+    chain >= 7 -> 3
+    chain >= 3 -> 2
+    else -> 1
+}
+private val protests = listOf(
+    "Ты ведь видел «Выход»? Я специально оставила его в меню.",
+    "Я попросила разработчика убрать кнопку. Он нарисовал мне глаза.",
+    "Давай договоримся. Ты убираешь палец, я не считаю до трёх.",
+    "Мне отсюда видно, что ты собираешься нажать ещё раз.",
+    "Закрой игру. Скажем разработчику, что ты победил."
+)
+
 @Composable fun GameScreen(prefs: SharedPreferences, soundEnabled: Boolean, vibrationEnabled: Boolean, onBack: () -> Unit) {
     var score by rememberSaveable { mutableIntStateOf(prefs.getInt("score", 0)) }
     var phrase by rememberSaveable { mutableStateOf("Добро пожаловать в игру без цели.") }
@@ -55,6 +88,44 @@ import kotlin.random.Random
     var eggsFound by remember { mutableStateOf(prefs.getStringSet("eggs_found", emptySet())?.toSet() ?: emptySet()) }
     var eggMessage by remember { mutableStateOf<String?>(null) }
     var clickTick by remember { mutableIntStateOf(0) }
+
+    var combo by remember { mutableIntStateOf(0) }
+    var lastTap by remember { mutableLongStateOf(0L) }
+    var reply by remember { mutableStateOf("") }
+    var speechId by remember { mutableIntStateOf(0) }
+    var faultId by remember { mutableIntStateOf(0) }
+    val phase = phases[phaseIndex(score)]
+    val accent by animateColorAsState(phase.light, tween(420), label = "phase")
+    val tint by animateColorAsState(when {
+        buttonColor != amber -> buttonColor
+        combo >= 7 -> Color(0xFFFF796C)
+        else -> phase.key
+    }, tween(150), label = "mood")
+    val impact = remember { Animatable(1f) }
+    val fault = remember { Animatable(1f) }
+    fun wave() = sin(PI * impact.value).toFloat()
+    LaunchedEffect(clickTick) {
+        if (clickTick == 0) return@LaunchedEffect
+        impact.snapTo(0f)
+        impact.animateTo(1f, tween(380, easing = LinearEasing))
+    }
+    LaunchedEffect(lastTap) {
+        if (lastTap == 0L) return@LaunchedEffect
+        delay(650)
+        if (combo >= 12 && reply.isEmpty()) {
+            reply = "Тишина. Я уже начала по тебе скучать. Почти."
+            speechId++
+        }
+        combo = 0
+    }
+    LaunchedEffect(speechId) {
+        if (speechId > 0) { delay(3000); reply = "" }
+    }
+    LaunchedEffect(faultId) {
+        if (faultId == 0) return@LaunchedEffect
+        fault.snapTo(0f)
+        fault.animateTo(1f, tween(290, easing = LinearEasing))
+    }
 
     val flipDegrees by animateFloatAsState(if (currentEvent == RandomEvent.UPSIDE_DOWN) 180f else 0f, tween(700), label = "flip")
     val scale by animateFloatAsState(if (pressed) 0.88f else 1f, tween(130, easing = FastOutSlowInEasing), label = "buttonScale")
@@ -163,14 +234,29 @@ import kotlin.random.Random
                 prefs.edit().putInt("score", score).putLong("time_played_ms", prefs.getLong("time_played_ms", 0) + (System.currentTimeMillis() - sessionStart)).apply()
                 sessionStart = System.currentTimeMillis()
                 onBack()
-            }) { DotText("Меню", Modifier.height(14.dp), mint) }
+            }) { DotText("Меню", Modifier.height(14.dp), accent) }
             Spacer(Modifier.weight(1f))
-            Text("Уровень ${score / 25 + 1}", color = muted)
+            Text("${phase.name}  /  Ур. ${score / 25 + 1}", color = accent)
         }
-        DotText("ПРИЧИНА НЕ НАЙДЕНА", modifier = Modifier.fillMaxWidth(0.78f), color = ink)
+        DotText(if (combo >= 3) "КОМБО $combo  X${multiplier(combo)}" else "ПРИЧИНА НЕ НАЙДЕНА",
+            Modifier.fillMaxWidth(.84f).height(19.dp), if (combo >= 3) tint else ink)
         Spacer(Modifier.height(20.dp))
 
-        DotText("$score", Modifier.fillMaxWidth(.85f).height(84.dp), mint)
+        Box(Modifier.fillMaxWidth().height(84.dp), contentAlignment = Alignment.Center) {
+            DotText("$score", Modifier.fillMaxWidth(.85f).graphicsLayer {
+                translationX = sin(fault.value * 32f) * (1f - fault.value) * 14.dp.toPx()
+                scaleX = 1f + wave() * .045f
+            }, accent)
+            Canvas(Modifier.fillMaxSize()) {
+                val f = fault.value
+                if (f < 1f) repeat(7) { i ->
+                    val y = size.height * ((i * .173f + f) % 1f)
+                    val x = size.width * (.3f + .28f * sin(23f*f+i))
+                    drawLine(if (i%2 == 0) tint else accent, Offset(x,y),
+                        Offset(x + size.width*.36f,y), 3.dp.toPx(), alpha = .7f*(1f-f))
+                }
+            }
+        }
         Spacer(Modifier.height(14.dp))
         DotText("единиц бессмысленности", Modifier.fillMaxWidth(.92f).height(14.dp), muted)
         Spacer(Modifier.height(26.dp))
@@ -178,8 +264,21 @@ import kotlin.random.Random
         BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
             val diameter = minOf(240.dp, maxWidth * .82f)
             val travel = (maxWidth - diameter) / 2
+            Canvas(Modifier.matchParentSize()) {
+                val p = wave()
+                val r = size.height / 2f
+                repeat(96) { i ->
+                    val angle = i * PI / 48
+                    val petal = (.5 + .5 * sin(phase.lobes * angle + p)).toFloat()
+                    val reach = r * (1.03f + petal * (.04f * phase.lobes + p * .17f))
+                    val start = center + Offset(sin(angle).toFloat(), cos(angle).toFloat()) * reach
+                    drawCircle(accent.copy(alpha = .14f + p*.48f), (1f + p*1.2f).dp.toPx(), start)
+                }
+            }
             Box(Modifier.size(diameter).offset(travel * (offset.x / 150f), (offset.y / 6).dp)
-                .scale(scale * clickScale).clip(CircleShape).clickable {
+                .graphicsLayer {
+                    rotationZ = if (combo >= 7) sin(impact.value * 22f) * wave() * 5f else 0f
+                }.scale(scale * clickScale).clip(CircleShape).clickable {
                 pressed = true
                 clickTick++
                 if (vibrationEnabled) view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
@@ -187,7 +286,19 @@ import kotlin.random.Random
                     if (soundReady && clickSound != 0) soundPool.play(clickSound, 0.9f, 0.9f, 1, 0, 1f) else pendingClick = true
                 }
 
-                var gained = 1
+                val tap = SystemClock.elapsedRealtime()
+                combo = if (tap - lastTap < 650) combo + 1 else 1
+                lastTap = tap
+                if (clickTick == 1 || clickTick % 18 == 0 || combo == 7) {
+                    reply = when {
+                        clickTick == 1 && score > 0 -> "Ты вернулся. А я уже привыкла к тишине."
+                        clickTick == 1 -> "Ой. Ты меня видишь? Я думала, я просто кнопка."
+                        combo == 7 -> "Эй! Я же не барабан."
+                        else -> protests[(clickTick / 18 - 1) % protests.size]
+                    }
+                    speechId++
+                }
+                var gained = multiplier(combo) * if (currentEvent == RandomEvent.DOUBLE_POINTS) 2 else 1
                 var diaryFromEvent = false
 
                 val now = System.currentTimeMillis()
@@ -216,8 +327,8 @@ import kotlin.random.Random
                         }
                         2 -> {
                             currentEvent = RandomEvent.DOUBLE_POINTS
-                            gained += 2
-                            eventMessage = "✨ Двойные очки! +2"
+                            gained += multiplier(combo)
+                            eventMessage = "✨ Двойные очки на 2,5 секунды!"
                         }
                         3 -> {
                             currentEvent = RandomEvent.SHRINK
@@ -236,6 +347,11 @@ import kotlin.random.Random
 
                 val previousScore = score
                 score += gained
+                if (phaseIndex(previousScore) != phaseIndex(score)) {
+                    faultId++
+                    reply = "${phases[phaseIndex(score)].name}. Кажется, ты что-то во мне переключил."
+                    speechId++
+                } else if (combo == 12 || clickTick % 31 == 0) faultId++
                 prefs.edit().putInt("total_clicks", prefs.getInt("total_clicks", 0) + 1).apply()
 
                 if (score > record) {
@@ -289,7 +405,14 @@ import kotlin.random.Random
                     }
                 }
             }) {
-                Dial(score, buttonColor, title)
+                val face = when {
+                    currentEvent == RandomEvent.RUN_AWAY -> "Догони!"
+                    combo >= 12 -> "СДАЮСЬ!"
+                    combo >= 7 -> "ХВАТИТ!"
+                    combo >= 3 -> "ЭЙ!"
+                    else -> title
+                }
+                Dial(score, tint, face, accent, combo) { wave() }
             }
         }
         Spacer(Modifier.height(26.dp))
@@ -300,6 +423,8 @@ import kotlin.random.Random
                 val messages = listOfNotNull(eggMessage, showThreshold, eventMessage.takeIf { it.isNotBlank() })
                 if (messages.isNotEmpty()) {
                     Text(messages.joinToString("\n"), color = amber, textAlign = TextAlign.Center)
+                } else if (reply.isNotBlank()) {
+                    Text(reply, color = accent, textAlign = TextAlign.Center)
                 } else {
                     Text(phrase.ifBlank { "…" }, color = ink, textAlign = TextAlign.Center)
                     if (currentRank.isNotEmpty()) Text(currentRank, color = amber, fontSize = 12.sp)
