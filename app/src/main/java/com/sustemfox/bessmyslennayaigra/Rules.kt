@@ -31,3 +31,21 @@ fun pointsFor(factor: Int, doubled: Boolean, bonus: Boolean) =
 data class DiaryEntry(val score: Int, val phrase: String, val rank: String, val count: Int = 1,
                       val date: Long = 0, val star: Boolean = false)
 fun combine(old: DiaryEntry?, fresh: DiaryEntry) = old?.copy(count = old.count + fresh.count) ?: fresh
+
+const val RESET_COST = 100_000
+data class Goods(val id: String, val name: String, val price: Long, val receipt: String, val available: Boolean = true)
+val goods = listOf(
+    Goods("air", "Воздух", 100, "Уже доставлен. Не открывай окно."),
+    Goods("paper", "Сертификат существования", 500, "Настоящим удостоверяется: ты есть. Подпись: кнопка."),
+    Goods("spare", "Запасная кнопка", 1000, "Работает безупречно. Ничего не делает."),
+    Goods("box", "Пустая коробка", 5000, "Внутри ровно столько, сколько обещали."),
+    Goods("meaning", "Смысл жизни", 1_000_000, "Поставщик тоже в поиске.", false)
+)
+data class Ledger(val score: Int, val past: Long = 0, val nothing: Int = 0, val owned: Set<String> = emptySet()) {
+    val total get() = past + score
+    val balance get() = total - goods.filter { it.id in owned }.sumOf { it.price }
+    fun buy(item: Goods): Ledger = if (item in goods && item.available && item.id !in owned && balance >= item.price)
+        copy(owned = owned + item.id) else this
+    fun reset(): Ledger = if (score < RESET_COST) this else copy(score = 0, past = total, nothing = nothing + 1)
+}
+fun absurdDistance(clicks: Int) = clicks * 0.000002

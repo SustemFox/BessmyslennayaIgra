@@ -80,7 +80,7 @@ val muted = Color(0xFFA1B7BE)
     val activity = context as? Activity
     BackHandler {
         when (page) {
-            "game", "settings", "stats", "diary" -> page = "menu"
+            "game", "settings", "stats", "diary", "bureau" -> page = "menu"
             else -> activity?.finish()
         }
     }
@@ -88,18 +88,19 @@ val muted = Color(0xFFA1B7BE)
         Surface(Modifier.fillMaxSize(), color = background) {
             AnimatedContent(modifier = Modifier.safeDrawingPadding(), targetState = page, transitionSpec = { fadeIn(tween(280)) togetherWith fadeOut(tween(180)) }, label = "page") { current ->
                 when (current) {
+                    "bureau" -> Bureau(prefs) { page = "menu" }
                     "game" -> GameScreen(prefs, soundEnabled, vibrationEnabled, onBack = { page = "menu" })
                     "settings" -> SettingsScreen(prefs, soundEnabled, vibrationEnabled, { soundEnabled = it; prefs.edit().putBoolean("sound_enabled", it).apply() }, { vibrationEnabled = it; prefs.edit().putBoolean("vibration_enabled", it).apply() }, { page = "menu" })
                     "stats" -> StatsScreen(prefs, onBack = { page = "menu" })
                     "diary" -> DiaryScreen(prefs, onBack = { page = "menu" })
-                    else -> MenuScreen(onPlay = { page = "game" }, onSettings = { page = "settings" }, onStats = { page = "stats" }, onDiary = { page = "diary" }, onExit = { activity?.finish() })
+                    else -> MenuScreen(onBureau = { page = "bureau" }, onPlay = { page = "game" }, onSettings = { page = "settings" }, onStats = { page = "stats" }, onDiary = { page = "diary" }, onExit = { activity?.finish() })
                 }
             }
         }
     }
 }
 
-@Composable private fun MenuScreen(onPlay: () -> Unit, onSettings: () -> Unit, onStats: () -> Unit, onDiary: () -> Unit, onExit: () -> Unit) {
+@Composable private fun MenuScreen(onBureau: () -> Unit, onPlay: () -> Unit, onSettings: () -> Unit, onStats: () -> Unit, onDiary: () -> Unit, onExit: () -> Unit) {
     val pulse by rememberInfiniteTransition(label = "logo").animateFloat(initialValue = 0.96f, targetValue = 1.04f, animationSpec = androidx.compose.animation.core.infiniteRepeatable(tween(1200, easing = FastOutSlowInEasing), androidx.compose.animation.core.RepeatMode.Reverse), label = "pulse")
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
         Canvas(Modifier.size(88.dp).scale(pulse)) {
@@ -124,6 +125,7 @@ val muted = Color(0xFFA1B7BE)
         Text("Никакой цели. Никаких причин остановиться.", color = muted, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 16.dp, bottom = 32.dp))
         Column(Modifier.widthIn(max = 380.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             MenuButton("Играть", onPlay, true)
+            MenuButton("Бюро ничего", onBureau)
             MenuButton("Статистика", onStats)
             MenuButton("Дневник", onDiary)
             MenuButton("Настройки", onSettings)
@@ -195,7 +197,7 @@ val amber = Color(0xFFFFB85B)
 @Composable private fun SettingsScreen(prefs: SharedPreferences, sound: Boolean, vibration: Boolean, onSound: (Boolean) -> Unit, onVibration: (Boolean) -> Unit, onBack: () -> Unit) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
-    var bestScore by remember { mutableIntStateOf(prefs.getInt("best_score", 0)) }
+    var bestScore by remember { mutableLongStateOf(prefs.ledger().total) }
     var fx by remember { mutableFloatStateOf(prefs.getFloat("effects",1f)) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp)) {
         DotText("НАСТРОЙКИ", Modifier.heightIn(max = 28.dp), mint)
@@ -206,8 +208,9 @@ val amber = Color(0xFFFFB85B)
         Spacer(Modifier.height(22.dp))
         Text("Интенсивность эффектов: ${(fx*100).roundToInt()}%", color=ink)
         Slider(value=fx,onValueChange={ fx=it },steps=3,onValueChangeFinished={ prefs.edit().putFloat("effects",fx).apply() })
+        SillyOptions(prefs)
         BackupPanel(prefs) {
-            bestScore = prefs.getInt("best_score",0)
+            bestScore = prefs.ledger().total
             fx = prefs.getFloat("effects",1f)
             onSound(prefs.getBoolean("sound_enabled",true))
             onVibration(prefs.getBoolean("vibration_enabled",true))
@@ -250,6 +253,7 @@ val amber = Color(0xFFFFB85B)
     val cards = remember { readDiary(prefs).map { it.phrase }.toSet() }
     val clicksPerMinute = if (timePlayed > 0) (totalClicks * 60000f / timePlayed).roundToInt() else 0
     val bestScore = prefs.getInt("best_score", 0)
+    val book = remember { prefs.ledger() }
     val thresholdReached = thresholdMessages.keys.count { it <= bestScore }
     val eggsFound = (prefs.getStringSet("eggs_found", emptySet())?.size ?: 0) +
         (if (prefs.getBoolean("easter_egg_found", false)) 1 else 0)
@@ -268,11 +272,21 @@ val amber = Color(0xFFFFB85B)
         Spacer(Modifier.height(12.dp))
         StatCard("Кликов в минуту", "$clicksPerMinute", "в среднем за всё время игры")
         Spacer(Modifier.height(12.dp))
-        StatCard("Всего очков", "$bestScore", "С множителями и бонусами")
+        StatCard("Всего очков", "${book.total}", "За этот цикл: ${book.score} • Лучший цикл: $bestScore")
         Spacer(Modifier.height(12.dp))
         StatCard("Пройдено порогов", "$thresholdReached/${thresholdMessages.size}", "Следующий: ${thresholdMessages.keys.filter { it > bestScore }.minOrNull()?.toString() ?: "все пройдены"}")
         Spacer(Modifier.height(12.dp))
         StatCard("Найдено пасхалок", "$eggsFound/${scoreEggs.size + 3}", "включая серию быстрых нажатий")
+        Spacer(Modifier.height(22.dp))
+        DotText("Бесполезные факты",Modifier.heightIn(max=19.dp),amber)
+        Spacer(Modifier.height(12.dp))
+        StatCard("Путь пальца, км", "%.6f".format(absurdDistance(totalClicks)), "Оценка: 2 мм на нажатие, не измерение")
+        Spacer(Modifier.height(12.dp))
+        StatCard("Можно было передумать", "$totalClicks", "По одному шансу перед каждым нажатием")
+        Spacer(Modifier.height(12.dp))
+        StatCard("Секунд в обмен на ничего", "${timePlayed/1000}", "Получено единиц ничего: ${book.nothing}")
+        Spacer(Modifier.height(12.dp))
+        StatCard("Смысла найдено", "0 из 100", "0% • Погрешность тоже нулевая")
         Spacer(Modifier.height(18.dp))
         OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth().height(54.dp)) { DotText("Назад", Modifier.height(16.dp), mint) }
     }

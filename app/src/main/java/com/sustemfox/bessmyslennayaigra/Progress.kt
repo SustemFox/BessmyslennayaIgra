@@ -81,7 +81,7 @@ class Progress(private val prefs: SharedPreferences) {
     fun save(score: Int, elapsed: Long, eggs: Set<String>, speedEgg: Boolean) {
         val day = dayStart()
         val today = minOf(elapsed,(System.currentTimeMillis()-day).coerceAtLeast(0L))
-        val edit = prefs.edit().putInt("score",score).putInt("best_score",score)
+        val edit = prefs.edit().putInt("score",score).putInt("best_score",maxOf(score,prefs.getInt("best_score",0)))
             .putLong("time_played_ms",prefs.getLong("time_played_ms",0).coerceAtLeast(0L)+elapsed)
             .putLong("day",day).putLong("today",todayTime(prefs,day)+today)
             .putInt("sessions",sessions).putInt("total_clicks",clicks)
@@ -91,4 +91,19 @@ class Progress(private val prefs: SharedPreferences) {
         dirty.clear()
         edit.apply()
     }
+}
+
+fun SharedPreferences.ledger(): Ledger {
+    val cycles = getInt("nothing",0)
+    val current = getInt("score",0)
+    return Ledger(if (cycles == 0) maxOf(current,getInt("best_score",0)) else current,
+        getLong("past",0L),cycles,getStringSet("owned",emptySet())?.toSet().orEmpty())
+}
+fun SharedPreferences.changeLedger(change: (Ledger) -> Ledger): Ledger {
+    val old = ledger()
+    val next = change(old)
+    if (next != old) edit().putInt("score",next.score).putLong("past",next.past)
+        .putInt("best_score",maxOf(getInt("best_score",0),old.score))
+        .putInt("nothing",next.nothing).putStringSet("owned",next.owned).apply()
+    return next
 }

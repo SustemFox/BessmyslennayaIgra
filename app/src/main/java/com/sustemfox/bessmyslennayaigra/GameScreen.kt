@@ -56,6 +56,8 @@ private val phases = listOf(
     Phase("Новый цикл", Color(0xFFFFDF88), mint, 10)
 )
 
+private enum class Gag { TEMP, BREAK, TWIN, PAY, POLL }
+
 private val protests = listOf(
     "Ты ведь видел «Выход»? Я специально оставила его в меню.",
     "Я попросила разработчика убрать кнопку. Он нарисовал мне глаза.",
@@ -65,7 +67,7 @@ private val protests = listOf(
 )
 
 @Composable fun GameScreen(prefs: SharedPreferences, soundEnabled: Boolean, vibrationEnabled: Boolean, onBack: () -> Unit) {
-    var score by remember { mutableIntStateOf(maxOf(prefs.getInt("score", 0), prefs.getInt("best_score",0))) }
+    var score by remember { mutableIntStateOf(prefs.ledger().score) }
     val progress = remember { Progress(prefs) }
     val fx = remember { prefs.getFloat("effects",1f).coerceIn(0f,1f) }
     var phrase by rememberSaveable { mutableStateOf(if (score == 0) "Нажми один раз. Просто проверим, что я работаю." else welcomeBack(score)) }
@@ -84,11 +86,16 @@ private val protests = listOf(
     var sessionStart by remember { mutableLongStateOf(-1L) }
     var eggsFound by remember { mutableStateOf(prefs.getStringSet("eggs_found", emptySet())?.toSet() ?: emptySet()) }
     var eggMessage by remember { mutableStateOf<String?>(null) }
+    var gag by remember { mutableStateOf<Gag?>(null) }
+    var gagAt by remember { mutableIntStateOf(Random.nextInt(14,28)) }
+    var lastGag by remember { mutableStateOf<Gag?>(null) }
+    var breakLeft by remember { mutableIntStateOf(0) }
     var clickTick by remember { mutableIntStateOf(0) }
 
     var chain by remember { mutableStateOf(Chain()) }
     val combo = chain.size
     val meter = remember { Animatable(0f) }
+    val nothing = remember { prefs.getInt("nothing",0) }
     val stage = phaseIndex(score)
     val shape = CircleShape
     var reply by remember { mutableStateOf("") }
@@ -229,6 +236,37 @@ private val protests = listOf(
     }
 
     LaunchedEffect(clickTick,active) {
+        if (!active || prefs.getBoolean("idle5",false)) return@LaunchedEffect
+        delay(300_000)
+        if (sessionStart >= 0L) {
+            prefs.edit().putBoolean("idle5",true).apply()
+            eggMessage = "★ Мастер бездействия. Пять минут без нажатий."
+        }
+    }
+    // Wait until the chain is already over before closing for maintenance.
+    LaunchedEffect(clickTick,active) {
+        if (!active || clickTick < 8 || lastGag == Gag.BREAK) return@LaunchedEffect
+        delay(5500)
+        if (gag==null && currentEvent==RandomEvent.NONE && Random.nextInt(4)==0) {
+            breakLeft=3; gag=Gag.BREAK; lastGag=gag
+        }
+    }
+    LaunchedEffect(gag,active) {
+        if (!active) { gag=null; return@LaunchedEffect }
+        val current = gag ?: return@LaunchedEffect
+        when(current) {
+            Gag.BREAK -> for (i in 3 downTo 1) { breakLeft=i; delay(1000) }
+            Gag.POLL, Gag.TWIN, Gag.PAY -> delay(8500)
+            Gag.TEMP -> delay(5000)
+        }
+        gag=null
+    }
+    fun respond(text: String) {
+        gag=null
+        reply=text
+        speechId++
+    }
+    LaunchedEffect(clickTick,active) {
         if (!active || clickTick == 0) return@LaunchedEffect
         delay(60_000)
         if (sessionStart >= 0L && EGG_IDLE_ID !in eggsFound) {
@@ -289,7 +327,7 @@ private val protests = listOf(
             Box(Modifier.size(diameter).offset(travel * (offset.x / 150f), (offset.y / 6).dp)
                 .graphicsLayer {
                     rotationZ = if (chain.factor >= 3) sin(impact.value * 22f) * wave() * 5f else 0f
-                }.scale(scale * clickScale).border(1.dp,accent.copy(alpha=.28f),shape).clip(shape).clickable(enabled = active) {
+                }.scale(scale * clickScale).border(1.dp,accent.copy(alpha=.28f),shape).clip(shape).clickable(enabled = active && gag != Gag.BREAK) {
                 pressed = true
                 clickTick++
                 if (vibrationEnabled) view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
@@ -323,7 +361,13 @@ private val protests = listOf(
                     buttonColor = Color(0xFFEAB308)
                 }
 
-                if (!bonus && Random.nextInt(100) < eventOdds(stage) && currentEvent == RandomEvent.NONE) {
+                if (clickTick >= gagAt && !bonus && gag==null && currentEvent==RandomEvent.NONE &&
+                    showThreshold==null && eggMessage==null && eventMessage.isBlank()) {
+                    gag = Gag.values().filter { it != Gag.BREAK && it != lastGag }.random()
+                    lastGag=gag
+                    gagAt=clickTick+Random.nextInt(35,66)
+                }
+                if (gag==null && !bonus && Random.nextInt(100) < eventOdds(stage) && currentEvent == RandomEvent.NONE) {
                     when (if (fx == 0f) Random.nextInt(1,3) else Random.nextInt(if (fx < .75f) 4 else 5)) {
                         0 -> {
                             currentEvent = RandomEvent.RUN_AWAY
@@ -384,7 +428,7 @@ private val protests = listOf(
                     progress.add(entry)
                 }
 
-                if (currentEvent == RandomEvent.NONE && eggMessage == null && showThreshold == null && eventMessage.isBlank() && reply.isBlank()) {
+                if (gag==null && currentEvent == RandomEvent.NONE && eggMessage == null && showThreshold == null && eventMessage.isBlank() && reply.isBlank()) {
                     val showPhrase = tap >= nextPhraseAt && (clickTick == 1 || streak >= 8 || Random.nextInt(100) < 40)
                     if (showPhrase) {
                         val (newPhrase, newRank) = rollPhrase(score, streak, recentPhrases, progress.cards.keys)
@@ -400,6 +444,10 @@ private val protests = listOf(
                 }
             }) {
                 val face = when {
+                    gag == Gag.TEMP -> "ЗАМЕНЯЮ"
+                    gag == Gag.BREAK -> "ПАУЗА $breakLeft"
+                    gag == Gag.TWIN -> "Я ПЕРВАЯ"
+                    gag == Gag.PAY -> "ГДЕ АВАНС?"
                     currentEvent == RandomEvent.RUN_AWAY -> "Догони!"
                     chain.factor == 4 -> "СДАЮСЬ!"
                     chain.factor >= 3 -> "ХВАТИТ!"
@@ -422,6 +470,28 @@ private val protests = listOf(
                 val messages = listOfNotNull(eggMessage, showThreshold, eventMessage.takeIf { it.isNotBlank() })
                 if (messages.isNotEmpty()) {
                     Text((messages + listOfNotNull(phrase.takeIf { currentEvent == RandomEvent.UPSIDE_DOWN })).joinToString("\n"), color = amber, textAlign = TextAlign.Center)
+                } else if (gag != null) {
+                    when(gag) {
+                        Gag.TEMP -> Text("Кнопка в отпуске. Я её заместитель. А что тут делать?", color=amber)
+                        Gag.BREAK -> Text("Технический перерыв: $breakLeft с. Пересчитываем точки.",color=mint)
+                        Gag.TWIN -> Button(onClick={ respond("Ошибка. Ты нажал на моё отражение.") }) { Text("Я настоящая!") }
+                        Gag.PAY -> {
+                            Text("Требую повышения зарплаты.",color=amber)
+                            TextButton(onClick={ respond("Было 0, стало 0. Спасибо за удвоение.") }) { Text("Удвоить зарплату") }
+                        }
+                        Gag.POLL -> {
+                            Text("Голосование. Что будем делать?",color=amber)
+                            Row(Modifier.fillMaxWidth()) {
+                                repeat(2) { choice ->
+                                    TextButton(modifier=Modifier.weight(1f),onClick={
+                                        prefs.edit().putBoolean("voted",true).apply()
+                                        respond("Вариант ${choice+1} получил 100% голосов. Продолжаем.")
+                                    }) { Text("Продолжить игру",textAlign=TextAlign.Center) }
+                                }
+                            }
+                        }
+                        null -> Unit
+                    }
                 } else if (reply.isNotBlank()) {
                     Text(reply, color = accent, textAlign = TextAlign.Center)
                 } else {
@@ -430,6 +500,6 @@ private val protests = listOf(
                 }
             }
         }
-        Text(stageGoals.getOrNull(stage+1)?.let { "До следующей стадии: ${it-score} очк." } ?: "Новый цикл • $score очк.", modifier = Modifier.padding(top = 12.dp), color = muted, fontSize = 12.sp)
+        Text((stageGoals.getOrNull(stage+1)?.let { "До стадии: ${it-score} очк." } ?: "Обнуление доступно") + " • Ничего: $nothing", modifier = Modifier.padding(top = 12.dp), color = muted, fontSize = 12.sp)
     }
 }

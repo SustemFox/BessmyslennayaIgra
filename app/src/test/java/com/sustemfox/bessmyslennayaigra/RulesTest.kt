@@ -45,4 +45,25 @@ class RulesTest {
         assertTrue(rolls.any { it.second == "Обычная" })
         assertTrue(rolls.any { it.second == "Сверхзвуковая" })
     }
+    @Test fun storeAndReset() {
+        val air = goods.first()
+        val poor = Ledger(99)
+        assertEquals(poor,poor.buy(air))
+        assertEquals(poor,poor.reset())
+        val full = Ledger(100000).buy(air)
+        assertEquals(99900L,full.balance)
+        assertEquals(full,full.buy(air))
+        val next = full.reset()
+        assertEquals(0,next.score)
+        assertEquals(1,next.nothing)
+        assertEquals(full.balance,next.balance)
+        assertEquals(full.owned,next.owned)
+        assertEquals(next,next.reset())
+        val again = next.copy(score=100001).reset()
+        assertEquals(2,again.nothing)
+        assertEquals(200001L,again.total)
+        val rich = Ledger(2000000)
+        assertEquals(rich,rich.buy(goods.last()))
+        assertEquals(1.0,absurdDistance(500000),0.000001)
+    }
 }
