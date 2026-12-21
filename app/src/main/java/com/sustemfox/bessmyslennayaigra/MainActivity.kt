@@ -71,7 +71,7 @@ fun readDiary(prefs: SharedPreferences): List<DiaryEntry> {
         (0 until arr.length()).mapNotNull { i ->
             val o = arr.getJSONObject(i)
             DiaryEntry(o.getInt("score"), o.getString("phrase"), o.getString("rank"))
-        }
+        }.distinctBy { it.phrase.trim() }
     } catch (_: Exception) { emptyList() }
 }
 

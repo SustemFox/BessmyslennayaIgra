@@ -55,11 +55,18 @@ private fun phaseIndex(points: Int) = when {
     else -> 0
 }
 private fun multiplier(chain: Int) = when {
-    chain >= 12 -> 4
-    chain >= 7 -> 3
-    chain >= 3 -> 2
+    chain >= 35 -> 4
+    chain >= 15 -> 3
+    chain >= 5 -> 2
     else -> 1
 }
+private fun comboWindow(chain: Int): Long = when (multiplier(chain)) {
+    4 -> 180L
+    3 -> 210L
+    2 -> 300L
+    else -> 450L
+}
+
 private val protests = listOf(
     "Ты ведь видел «Выход»? Я специально оставила его в меню.",
     "Я попросила разработчика убрать кнопку. Он нарисовал мне глаза.",
@@ -83,6 +90,11 @@ private val protests = listOf(
     var currentRank by remember { mutableStateOf("") }
     var record by remember { mutableIntStateOf(prefs.getInt("best_score", 0)) }
     var diary by remember { mutableStateOf(readDiary(prefs)) }
+    fun rememberPhrase(entry: DiaryEntry) {
+        if (diary.any { it.phrase.trim() == entry.phrase.trim() }) return
+        diary = diary + entry
+        writeDiary(prefs, diary)
+    }
     var easterEggTriggered by remember { mutableStateOf(prefs.getBoolean("easter_egg_found", false)) }
     var sessionStart by remember { mutableStateOf(System.currentTimeMillis()) }
     var eggsFound by remember { mutableStateOf(prefs.getStringSet("eggs_found", emptySet())?.toSet() ?: emptySet()) }
@@ -98,7 +110,7 @@ private val protests = listOf(
     val accent by animateColorAsState(phase.light, tween(420), label = "phase")
     val tint by animateColorAsState(when {
         buttonColor != amber -> buttonColor
-        combo >= 7 -> Color(0xFFFF796C)
+        multiplier(combo) >= 3 -> Color(0xFFFF796C)
         else -> phase.key
     }, tween(150), label = "mood")
     val impact = remember { Animatable(1f) }
@@ -111,8 +123,8 @@ private val protests = listOf(
     }
     LaunchedEffect(lastTap) {
         if (lastTap == 0L) return@LaunchedEffect
-        delay(650)
-        if (combo >= 12 && reply.isEmpty()) {
+        delay(comboWindow(combo))
+        if (multiplier(combo) == 4 && reply.isEmpty()) {
             reply = "Тишина. Я уже начала по тебе скучать. Почти."
             speechId++
         }
@@ -223,8 +235,7 @@ private val protests = listOf(
             eggsFound = eggsFound + EGG_IDLE_ID
             prefs.edit().putStringSet("eggs_found", eggsFound).apply()
             val entry = DiaryEntry(score, EGG_IDLE_TEXT, "Пасхалка")
-            diary = (diary + entry).takeLast(100)
-            writeDiary(prefs, diary)
+            rememberPhrase(entry)
         }
     }
 
@@ -238,8 +249,8 @@ private val protests = listOf(
             Spacer(Modifier.weight(1f))
             Text("${phase.name}  /  Ур. ${score / 25 + 1}", color = accent)
         }
-        DotText(if (combo >= 3) "КОМБО $combo  X${multiplier(combo)}" else "ПРИЧИНА НЕ НАЙДЕНА",
-            Modifier.fillMaxWidth(.84f).height(19.dp), if (combo >= 3) tint else ink)
+        DotText(if (multiplier(combo) >= 2) "КОМБО $combo  X${multiplier(combo)}" else "ПРИЧИНА НЕ НАЙДЕНА",
+            Modifier.fillMaxWidth(.84f).height(19.dp), if (multiplier(combo) >= 2) tint else ink)
         Spacer(Modifier.height(20.dp))
 
         Box(Modifier.fillMaxWidth().height(84.dp), contentAlignment = Alignment.Center) {
@@ -277,7 +288,7 @@ private val protests = listOf(
             }
             Box(Modifier.size(diameter).offset(travel * (offset.x / 150f), (offset.y / 6).dp)
                 .graphicsLayer {
-                    rotationZ = if (combo >= 7) sin(impact.value * 22f) * wave() * 5f else 0f
+                    rotationZ = if (multiplier(combo) >= 3) sin(impact.value * 22f) * wave() * 5f else 0f
                 }.scale(scale * clickScale).clip(CircleShape).clickable {
                 pressed = true
                 clickTick++
@@ -287,13 +298,13 @@ private val protests = listOf(
                 }
 
                 val tap = SystemClock.elapsedRealtime()
-                combo = if (tap - lastTap < 650) combo + 1 else 1
+                combo = if (tap - lastTap < comboWindow(combo)) combo + 1 else 1
                 lastTap = tap
-                if (clickTick == 1 || clickTick % 18 == 0 || combo == 7) {
+                if (clickTick == 1 || clickTick % 18 == 0 || combo == 15) {
                     reply = when {
                         clickTick == 1 && score > 0 -> "Ты вернулся. А я уже привыкла к тишине."
                         clickTick == 1 -> "Ой. Ты меня видишь? Я думала, я просто кнопка."
-                        combo == 7 -> "Эй! Я же не барабан."
+                        combo == 15 -> "Эй! Я же не барабан."
                         else -> protests[(clickTick / 18 - 1) % protests.size]
                     }
                     speechId++
@@ -351,7 +362,7 @@ private val protests = listOf(
                     faultId++
                     reply = "${phases[phaseIndex(score)].name}. Кажется, ты что-то во мне переключил."
                     speechId++
-                } else if (combo == 12 || clickTick % 31 == 0) faultId++
+                } else if (combo == 35 || clickTick % 31 == 0) faultId++
                 prefs.edit().putInt("total_clicks", prefs.getInt("total_clicks", 0) + 1).apply()
 
                 if (score > record) {
@@ -366,8 +377,7 @@ private val protests = listOf(
 
                 if (diaryFromEvent) {
                     val entry = DiaryEntry(score, phrase, currentRank)
-                    diary = (diary + entry).takeLast(100)
-                    writeDiary(prefs, diary)
+                    rememberPhrase(entry)
                 }
 
                 crossedScoreEgg(previousScore, score, eggsFound)?.let { egg ->
@@ -375,8 +385,7 @@ private val protests = listOf(
                     eggsFound = eggsFound + egg.id
                     prefs.edit().putStringSet("eggs_found", eggsFound).apply()
                     val entry = DiaryEntry(score, egg.text, "Пасхалка")
-                    diary = (diary + entry).takeLast(100)
-                    writeDiary(prefs, diary)
+                    rememberPhrase(entry)
                 }
 
                 if (EGG_NIGHT_ID !in eggsFound && isNight(now)) {
@@ -384,8 +393,7 @@ private val protests = listOf(
                     eggsFound = eggsFound + EGG_NIGHT_ID
                     prefs.edit().putStringSet("eggs_found", eggsFound).apply()
                     val entry = DiaryEntry(score, EGG_NIGHT_TEXT, "Пасхалка")
-                    diary = (diary + entry).takeLast(100)
-                    writeDiary(prefs, diary)
+                    rememberPhrase(entry)
                 }
 
                 if (currentEvent == RandomEvent.NONE) {
@@ -397,8 +405,7 @@ private val protests = listOf(
                         currentRank = newRank
                         title = titles.random()
                         val entry = DiaryEntry(score, phrase, currentRank)
-                        diary = (diary + entry).takeLast(100)
-                        writeDiary(prefs, diary)
+                        rememberPhrase(entry)
                     } else {
                         phrase = ""
                         currentRank = ""
@@ -407,9 +414,9 @@ private val protests = listOf(
             }) {
                 val face = when {
                     currentEvent == RandomEvent.RUN_AWAY -> "Догони!"
-                    combo >= 12 -> "СДАЮСЬ!"
-                    combo >= 7 -> "ХВАТИТ!"
-                    combo >= 3 -> "ЭЙ!"
+                    multiplier(combo) == 4 -> "СДАЮСЬ!"
+                    multiplier(combo) >= 3 -> "ХВАТИТ!"
+                    multiplier(combo) >= 2 -> "ЭЙ!"
                     else -> title
                 }
                 Dial(score, tint, face, accent, combo) { wave() }
