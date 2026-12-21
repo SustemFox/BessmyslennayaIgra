@@ -71,7 +71,7 @@ private fun stamp(date: Long) = SimpleDateFormat("dd.MM.yy HH:mm", Locale.getDef
             cards.values.filter { card -> catalog.none { it.first == card.phrase } }
         val shown = pool.filter { e ->
             val mode = when (filter) { 0 -> e.count > 0; 2 -> e.star; 3 -> e.count == 0; else -> true }
-            mode && (e.rank.contains(query,true) || (e.count > 0 && e.phrase.contains(query,true)))
+            mode && (e.rank.contains(query,true) || (e.count > 0 && phraseText(e.phrase).contains(query,true)))
         }
         when (sort) {
             1 -> shown.sortedByDescending { it.count }
@@ -100,7 +100,7 @@ private fun stamp(date: Long) = SimpleDateFormat("dd.MM.yy HH:mm", Locale.getDef
                 Surface(shape=MaterialTheme.shapes.large,color=Color(0xFF132027)) {
                     Row(Modifier.fillMaxWidth().padding(14.dp),verticalAlignment=Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text(if (e.count==0) "???" else e.phrase,color=ink)
+                            Text(if (e.count==0) "???" else phraseText(e.phrase),color=ink)
                             Text(e.rank,color=rankColor(e.rank),fontSize=13.sp)
                             if (e.count>0) Text("Впервые: ${e.score} очк." + if(e.date>0) " • ${stamp(e.date)}" else "",color=muted,fontSize=11.sp)
                         }

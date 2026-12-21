@@ -68,7 +68,7 @@ private val protests = listOf(
     var score by remember { mutableIntStateOf(maxOf(prefs.getInt("score", 0), prefs.getInt("best_score",0))) }
     val progress = remember { Progress(prefs) }
     val fx = remember { prefs.getFloat("effects",1f).coerceIn(0f,1f) }
-    var phrase by rememberSaveable { mutableStateOf("Добро пожаловать в игру без цели.") }
+    var phrase by rememberSaveable { mutableStateOf(if (score == 0) "Нажми один раз. Просто проверим, что я работаю." else welcomeBack(score)) }
     var title by rememberSaveable { mutableStateOf("Нажми меня") }
     var pressed by remember { mutableStateOf(false) }
     var buttonOffset by remember { mutableStateOf(Offset.Zero) }
@@ -77,7 +77,8 @@ private val protests = listOf(
     var eventMessage by remember { mutableStateOf("") }
     var showThreshold by remember { mutableStateOf<String?>(null) }
     var clickTimestamps by remember { mutableStateOf<List<Long>>(emptyList()) }
-    var lastPhrase by remember { mutableStateOf<String?>(null) }
+    val recentPhrases = remember { ArrayDeque<String>() }
+    var nextPhraseAt by remember { mutableLongStateOf(0L) }
     var currentRank by remember { mutableStateOf("") }
     var easterEggTriggered by remember { mutableStateOf(prefs.getBoolean("easter_egg_found", false)) }
     var sessionStart by remember { mutableLongStateOf(-1L) }
@@ -89,7 +90,7 @@ private val protests = listOf(
     val combo = chain.size
     val meter = remember { Animatable(0f) }
     val stage = phaseIndex(score)
-    val shape = remember(stage) { RoundedCornerShape(listOf(50,44,34,24,16,36,12,50,8,42)[stage]) }
+    val shape = CircleShape
     var reply by remember { mutableStateOf("") }
     var speechId by remember { mutableIntStateOf(0) }
     var faultId by remember { mutableIntStateOf(0) }
@@ -97,7 +98,7 @@ private val protests = listOf(
     val accent by animateColorAsState(phase.light, tween(420), label = "phase")
     val tint by animateColorAsState(when {
         buttonColor != amber -> buttonColor
-        multiplier(combo) >= 3 -> Color(0xFFFF796C)
+        chain.factor >= 3 -> Color(0xFFFF796C)
         else -> phase.key
     }, tween(150), label = "mood")
     val impact = remember { Animatable(1f) }
@@ -108,20 +109,25 @@ private val protests = listOf(
         impact.snapTo(0f)
         impact.animateTo(1f, tween(380, easing = LinearEasing))
     }
-    LaunchedEffect(chain) {
-        val snapshot = chain
-        if (snapshot.size == 0) { meter.snapTo(0f); return@LaunchedEffect }
-        val left = (snapshot.deadline-SystemClock.elapsedRealtime()).coerceAtLeast(0L)
-        meter.snapTo((left.toFloat()/comboWindow(snapshot.size)).coerceIn(0f,1f))
+    LaunchedEffect(chain.deadline) {
+        val end = chain.deadline
+        if (end == 0L) { meter.snapTo(0f); return@LaunchedEffect }
+        val left = (end-SystemClock.elapsedRealtime()).coerceIn(0L,SERIES_MS)
+        meter.snapTo(left.toFloat()/SERIES_MS)
         if (left > 0) meter.animateTo(0f,tween(left.toInt(),easing=LinearEasing))
-        val wait = snapshot.deadline-SystemClock.elapsedRealtime()
-        if (wait > 0) delay(wait)
-        if (chain == snapshot) {
-            chain = snapshot.at(SystemClock.elapsedRealtime())
-            if (multiplier(snapshot.size)==4 && reply.isEmpty()) {
-                reply = "Тишина. Я уже начала по тебе скучать. Почти."
-                speechId++
-            }
+    }
+    LaunchedEffect(chain.deadline) {
+        val end = chain.deadline
+        if (end == 0L) return@LaunchedEffect
+        val wasMax = chain.factor == 4
+        for (remaining in listOf(500L,250L,0L)) {
+            delay((end-remaining-SystemClock.elapsedRealtime()).coerceAtLeast(0L))
+            if (chain.deadline != end) return@LaunchedEffect
+            chain = chain.at(SystemClock.elapsedRealtime())
+        }
+        if (wasMax && reply.isEmpty()) {
+            reply = "Тишина. Я уже начала по тебе скучать. Почти."
+            speechId++
         }
     }
     LaunchedEffect(speechId) {
@@ -243,8 +249,8 @@ private val protests = listOf(
             Text("${phase.name}  /  Ур. ${score / 25 + 1}", color = accent)
         }
         Column(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            DotText(if (multiplier(combo) >= 2) "КОМБО $combo  X${multiplier(combo)}" else "ПРИЧИНА НЕ НАЙДЕНА",
-                Modifier.fillMaxWidth(.84f).height(19.dp), if (multiplier(combo) >= 2) tint else ink)
+            DotText(if (chain.factor >= 2) "КОМБО $combo  X${chain.factor}" else "ПРИЧИНА НЕ НАЙДЕНА",
+                Modifier.fillMaxWidth(.84f).height(19.dp), if (chain.factor >= 2) tint else ink)
             Spacer(Modifier.height(20.dp))
 
             Box(Modifier.fillMaxWidth().height(84.dp), contentAlignment = Alignment.Center) {
@@ -282,7 +288,7 @@ private val protests = listOf(
             }
             Box(Modifier.size(diameter).offset(travel * (offset.x / 150f), (offset.y / 6).dp)
                 .graphicsLayer {
-                    rotationZ = if (multiplier(combo) >= 3) sin(impact.value * 22f) * wave() * 5f else 0f
+                    rotationZ = if (chain.factor >= 3) sin(impact.value * 22f) * wave() * 5f else 0f
                 }.scale(scale * clickScale).border(1.dp,accent.copy(alpha=.28f),shape).clip(shape).clickable(enabled = active) {
                 pressed = true
                 clickTick++
@@ -292,14 +298,14 @@ private val protests = listOf(
                 }
 
                 val tap = SystemClock.elapsedRealtime()
-                chain = chain.hit(tap)
+                clickTimestamps = clickTimestamps.filter { tap-it < 2000 } + tap
+                val streak = clickTimestamps.size
+                chain = chain.hit(tap, streak)
                 val hitChain = chain.size
-                if (clickTick == 1 || clickTick % 36 == 0 || hitChain == 15) {
+                if (clickTick % 48 == 0 || (hitChain == 15 && chain.factor >= 3 && tap >= nextPhraseAt)) {
                     reply = when {
-                        clickTick == 1 && score > 0 -> "Ты вернулся. А я уже привыкла к тишине."
-                        clickTick == 1 -> "Ой. Ты меня видишь? Я думала, я просто кнопка."
                         hitChain == 15 -> "Эй! Я же не барабан."
-                        else -> protests[(clickTick / 36 - 1) % protests.size]
+                        else -> protests[(clickTick / 48 - 1) % protests.size]
                     }
                     speechId++
                 }
@@ -307,8 +313,6 @@ private val protests = listOf(
                 var diaryFromEvent = false
 
                 val now = System.currentTimeMillis()
-                clickTimestamps = (clickTimestamps.filter { tap - it < 2000 } + tap)
-                val streak = clickTimestamps.size
 
                 progress.hit(hitChain,clickTimestamps.count { tap-it < 1000 })
                 val bonus = streak >= 10 && !easterEggTriggered
@@ -342,7 +346,6 @@ private val protests = listOf(
                         4 -> {
                             currentEvent = RandomEvent.UPSIDE_DOWN
                             phrase = "🙃 Держись. Всё наоборот."
-                            lastPhrase = phrase
                             currentRank = "Перевёрнутая"
                             eventMessage = "🙃 Мир перевернулся!"
                             diaryFromEvent = true
@@ -351,7 +354,7 @@ private val protests = listOf(
                 }
 
                 val previousScore = score
-                score += pointsFor(hitChain,currentEvent == RandomEvent.DOUBLE_POINTS,bonus)
+                score += pointsFor(chain.factor,currentEvent == RandomEvent.DOUBLE_POINTS,bonus)
                 if (phaseIndex(previousScore) != phaseIndex(score)) {
                     faultId++
                     reply = "${phases[phaseIndex(score)].name}. Кажется, ты что-то во мне переключил."
@@ -382,23 +385,25 @@ private val protests = listOf(
                 }
 
                 if (currentEvent == RandomEvent.NONE && eggMessage == null && showThreshold == null && eventMessage.isBlank() && reply.isBlank()) {
-                    val showPhrase = streak >= 8 || Random.nextInt(100) < 25
+                    val showPhrase = tap >= nextPhraseAt && (clickTick == 1 || streak >= 8 || Random.nextInt(100) < 40)
                     if (showPhrase) {
-                        val (newPhrase, newRank) = rollPhrase(score, streak, lastPhrase, progress.cards.keys)
-                        phrase = newPhrase
-                        lastPhrase = phrase
+                        val (newPhrase, newRank) = rollPhrase(score, streak, recentPhrases, progress.cards.keys)
+                        phrase = phraseText(newPhrase)
+                        recentPhrases.addLast(newPhrase)
+                        if (recentPhrases.size > 8) recentPhrases.removeFirst()
+                        nextPhraseAt = tap + (phrase.length * 48L).coerceIn(2200L,4500L)
                         currentRank = newRank
                         title = titles.random()
-                        val entry = DiaryEntry(score, phrase, currentRank)
+                        val entry = DiaryEntry(score, newPhrase, currentRank)
                         progress.add(entry)
                     }
                 }
             }) {
                 val face = when {
                     currentEvent == RandomEvent.RUN_AWAY -> "Догони!"
-                    multiplier(combo) == 4 -> "СДАЮСЬ!"
-                    multiplier(combo) >= 3 -> "ХВАТИТ!"
-                    multiplier(combo) >= 2 -> "ЭЙ!"
+                    chain.factor == 4 -> "СДАЮСЬ!"
+                    chain.factor >= 3 -> "ХВАТИТ!"
+                    chain.factor >= 2 -> "ЭЙ!"
                     else -> title
                 }
                 Dial(score, tint, face, accent, combo) { wave() }
